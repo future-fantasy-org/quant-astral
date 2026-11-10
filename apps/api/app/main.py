@@ -44,10 +44,12 @@ def create_app() -> FastAPI:
     from app.api.routes_assets import router as assets_router  # noqa: F401
     from app.api.routes_runs import router as runs_router  # noqa: F401
     from app.api.routes_chat import router as chat_router  # noqa: F401
+    from app.api.routes_tunings import router as tunings_router  # noqa: F401
 
     app.include_router(assets_router, prefix=API_PREFIX)
     app.include_router(runs_router, prefix=API_PREFIX)
     app.include_router(chat_router, prefix=API_PREFIX)
+    app.include_router(tunings_router, prefix=API_PREFIX)
 
     # 兜底：未匹配路径统一为 not_found 信封
     @app.exception_handler(404)

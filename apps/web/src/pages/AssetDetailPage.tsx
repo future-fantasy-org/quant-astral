@@ -164,7 +164,40 @@ export function AssetDetailPage() {
     }
   };
 
-  // AI 修复：有校验错误时可用，创建修复会话并跳转
+  // AI 优化：创建关联该策略的对话并立即发起优化请求
+  const aiOptimize = async () => {
+    setMessage("");
+    try {
+      const res = await apiFetch<{ conversation_id: number }>("/chat/runs", {
+        method: "POST",
+        body: JSON.stringify({ input: "AI 优化", active_strategy_id: Number(id) }),
+      });
+      navigate(`/conversations/${res.conversation_id}`);
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : "AI 优化发起失败");
+    }
+  };
+
+  // 参数调优：弹窗填写 objective + 参数空间 JSON
+  const [tuningOpen, setTuningOpen] = useState(false);
+  const [tuningObjective, setTuningObjective] = useState("annual_return");
+  const [tuningSpace, setTuningSpace] = useState('{"fast_days": [3, 5, 8]}');
+  const startTuning = async () => {
+    setMessage("");
+    try {
+      const space = JSON.parse(tuningSpace) as Record<string, unknown[]>;
+      await apiFetch(`/strategy/${id}/parameter-tunings`, {
+        method: "POST",
+        body: JSON.stringify({ objective: tuningObjective, param_space: space, baseline: true }),
+      });
+      setTuningOpen(false);
+      setMessage("调优任务已创建");
+      navigate("/tunings");
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : "调优任务创建失败");
+    }
+  };
+
   const aiFix = async () => {
     setMessage("");
     try {
@@ -247,7 +280,48 @@ export function AssetDetailPage() {
         <button data-testid="run-btn" onClick={() => void runNow()}>
           {assetKind === "factor" ? "运行分析" : "运行回测"}
         </button>
+        {assetKind === "strategy" && (
+          <>
+            <button data-testid="tuning-btn" onClick={() => setTuningOpen(true)}>
+              参数调优
+            </button>
+            <button data-testid="ai-optimize-btn" onClick={() => void aiOptimize()}>
+              AI 优化
+            </button>
+          </>
+        )}
       </div>
+
+      {assetKind === "strategy" && tuningOpen && (
+        <div data-testid="tuning-dialog" role="dialog" aria-label="创建参数调优任务">
+          <h3>创建参数调优任务</h3>
+          <label>
+            目标指标{" "}
+            <select
+              data-testid="tuning-objective"
+              value={tuningObjective}
+              onChange={(e) => setTuningObjective(e.target.value)}
+            >
+              <option value="annual_return">annual_return</option>
+              <option value="sharpe">sharpe</option>
+            </select>
+          </label>
+          <label>
+            参数空间 JSON{" "}
+            <textarea
+              data-testid="tuning-space"
+              value={tuningSpace}
+              rows={4}
+              spellCheck={false}
+              onChange={(e) => setTuningSpace(e.target.value)}
+            />
+          </label>
+          <button data-testid="tuning-submit-btn" onClick={() => void startTuning()}>
+            创建任务
+          </button>
+          <button onClick={() => setTuningOpen(false)}>关闭</button>
+        </div>
+      )}
 
       {validation && validation.ok && <div data-testid="validation-ok">校验通过</div>}
       {validation && !validation.ok && (

@@ -15,7 +15,7 @@ from app.core.envelope import ApiError, Page, ok, page_params
 from app.core.idempotency import check_idempotency, request_fingerprint, save_idempotency
 from app.core.sse import event_stream, parse_last_event_id
 from app.db import get_session
-from app.models import AssetModel, RunModel
+from app.models import AssetModel, AssetVersionModel, RunModel
 from app.services import runs as runs_service
 from app.services.pdf_report import build_backtest_report
 
@@ -344,6 +344,26 @@ def _asset_runs_page(session: Session, kind: str, asset_id: int, user_id: int, o
         s = runs_service.run_summary(r)
         s["period_start"] = (r.params or {}).get("period_start")
         s["period_end"] = (r.params or {}).get("period_end")
+        # 关联版本：保存版本时记录了 run_id
+        version = session.scalar(
+            select(AssetVersionModel).where(AssetVersionModel.run_id == r.id).limit(1)
+        )
+        s["version"] = (
+            {"id": version.id, "version_number": version.version_number, "name": version.name}
+            if version is not None
+            else None
+        )
+        # 性能预览：仅成功运行有结果归档；预览与详情不一致以详情为准
+        preview = None
+        if r.status == "succeeded":
+            result_row = session.get(runs_service.RunResultModel, r.id)
+            metrics = (result_row.result if result_row is not None else {}).get("metrics") or {}
+            preview = {
+                "annual_return": metrics.get("annual_return"),
+                "max_drawdown": metrics.get("max_drawdown"),
+                "total_return": metrics.get("total_return"),
+            }
+        s["performance_preview"] = preview
         summaries.append(s)
     return ok(Page(items=summaries, total=total, offset=offset, limit=limit).as_dict())
 

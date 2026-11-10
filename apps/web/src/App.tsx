@@ -6,6 +6,7 @@ import { AssetDetailPage } from "./pages/AssetDetailPage";
 import { BacktestResultPage } from "./pages/BacktestResultPage";
 import { FactorResultPage } from "./pages/FactorResultPage";
 import { RunHistoryPage } from "./pages/RunHistoryPage";
+import { TuningPage } from "./pages/TuningPage";
 import { WorkspacePage } from "./pages/WorkspacePage";
 import { TranscribePage } from "./pages/TranscribePage";
 import { initPrefs } from "./state/prefs";
@@ -19,6 +20,7 @@ const NAV = [
   { to: "/strategies", label: "策略库" },
   { to: "/factors", label: "因子库" },
   { to: "/history", label: "运行历史" },
+  { to: "/tunings", label: "参数调优" },
   { to: "/settings", label: "设置" },
 ];
 
@@ -51,6 +53,7 @@ export function Shell() {
           <Route path="/strategies/:id/runs/:runId" element={<BacktestResultPage />} />
           <Route path="/factors/:id/runs/:runId" element={<FactorResultPage />} />
           <Route path="/history" element={<RunHistoryPage />} />
+          <Route path="/tunings" element={<TuningPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

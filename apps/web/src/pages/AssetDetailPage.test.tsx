@@ -131,4 +131,42 @@ describe("AssetDetailPage", () => {
       )
     );
   });
+
+  it("参数调优入口：弹窗提交 objective 与参数空间 JSON", async () => {
+    renderDetail("strategy");
+    await waitFor(() => screen.getByTestId("tuning-btn"));
+    await userEvent.click(screen.getByTestId("tuning-btn"));
+    const dialog = await screen.findByTestId("tuning-dialog");
+    expect(dialog).toBeTruthy();
+    mockedFetch.mockResolvedValueOnce({ id: "t-9" });
+    await userEvent.click(screen.getByTestId("tuning-submit-btn"));
+    await waitFor(() =>
+      expect(mockedFetch).toHaveBeenCalledWith(
+        "/strategy/7/parameter-tunings",
+        expect.objectContaining({ method: "POST" })
+      )
+    );
+    const call = mockedFetch.mock.calls.find(([p]) => p === "/strategy/7/parameter-tunings")!;
+    const body = JSON.parse(String((call[1] as RequestInit).body));
+    expect(body.objective).toBe("annual_return");
+    expect(body.param_space).toEqual({ fast_days: [3, 5, 8] });
+    expect(body.baseline).toBe(true);
+  });
+
+  it("AI 优化按钮发起关联策略的对话", async () => {
+    renderDetail("strategy");
+    await waitFor(() => screen.getByTestId("ai-optimize-btn"));
+    mockedFetch.mockResolvedValueOnce({ conversation_id: 42 });
+    await userEvent.click(screen.getByTestId("ai-optimize-btn"));
+    await waitFor(() =>
+      expect(mockedFetch).toHaveBeenCalledWith(
+        "/chat/runs",
+        expect.objectContaining({ method: "POST" })
+      )
+    );
+    const call = mockedFetch.mock.calls.find(([p]) => p === "/chat/runs")!;
+    const body = JSON.parse(String((call[1] as RequestInit).body));
+    expect(body.input).toBe("AI 优化");
+    expect(body.active_strategy_id).toBe(7);
+  });
 });

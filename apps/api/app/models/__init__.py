@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, Boolean, DateTime, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, Float, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -82,6 +82,53 @@ class RunResultModel(Base):
     user_id: Mapped[int] = mapped_column(Integer, index=True)
     result: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+class TuningTaskModel(Base):
+    """参数调优任务：冻结来源代码/参数快照，驱动候选运行并汇总进度。"""
+
+    __tablename__ = "tuning_tasks"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    strategy_id: Mapped[int] = mapped_column(Integer, index=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True)
+    objective: Mapped[str] = mapped_column(String(64))  # annual_return | sharpe | ...
+    status: Mapped[str] = mapped_column(String(16), default="running")  # running|completed|cancelled
+    param_space: Mapped[dict] = mapped_column(JSON, default=dict)
+    baseline_run_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    best_run_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    code: Mapped[str] = mapped_column(Text, default="")  # 来源代码快照
+    source_params: Mapped[dict] = mapped_column(JSON, default=dict)  # 来源参数快照（strategy 范围）
+    source_code_hash: Mapped[str] = mapped_column(String(64), default="")
+    source_params_hash: Mapped[str] = mapped_column(String(64), default="")
+    total_candidates: Mapped[int] = mapped_column(Integer, default=0)
+    completed_count: Mapped[int] = mapped_column(Integer, default=0)
+    failed_count: Mapped[int] = mapped_column(Integer, default=0)
+    cancelled_count: Mapped[int] = mapped_column(Integer, default=0)
+    warnings: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class TuningCandidateModel(Base):
+    """调优候选：一个候选组合对应一次独立运行及其结果归档。"""
+
+    __tablename__ = "tuning_candidates"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    tuning_id: Mapped[str] = mapped_column(String(64), index=True)
+    run_id: Mapped[str] = mapped_column(String(64))
+    candidate_params: Mapped[dict] = mapped_column(JSON, default=dict)
+    effective_strategy_params: Mapped[dict] = mapped_column(JSON, default=dict)
+    is_baseline: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(String(16), default="queued")  # queued|running|succeeded|failed|cancelled
+    objective_value: Mapped[float | None] = mapped_column(Float, nullable=True)
+    metrics: Mapped[dict] = mapped_column(JSON, default=dict)
+    equity: Mapped[list] = mapped_column(JSON, default=list)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
 
 # 对话域模型
 from app.models.conversation import (  # noqa: F401
