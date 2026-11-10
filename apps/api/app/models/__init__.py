@@ -82,3 +82,12 @@ class RunResultModel(Base):
     user_id: Mapped[int] = mapped_column(Integer, index=True)
     result: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+# 对话域模型
+from app.models.conversation import (  # noqa: F401
+    AgentRunModel,
+    ApprovalModel,
+    ConversationArtifactModel,
+    ConversationModel,
+    MessageModel,
+)

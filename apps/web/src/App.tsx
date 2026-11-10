@@ -6,12 +6,16 @@ import { AssetDetailPage } from "./pages/AssetDetailPage";
 import { BacktestResultPage } from "./pages/BacktestResultPage";
 import { FactorResultPage } from "./pages/FactorResultPage";
 import { RunHistoryPage } from "./pages/RunHistoryPage";
+import { WorkspacePage } from "./pages/WorkspacePage";
+import { TranscribePage } from "./pages/TranscribePage";
 import { initPrefs } from "./state/prefs";
 
 initPrefs();
 
 /** 侧栏 + 路由骨架。工作台占位；策略库/因子库/详情/运行结果/运行历史已挂载。 */
 const NAV = [
+  { to: "/", label: "工作台" },
+  { to: "/transcribe", label: "外部转写" },
   { to: "/strategies", label: "策略库" },
   { to: "/factors", label: "因子库" },
   { to: "/history", label: "运行历史" },
@@ -37,7 +41,9 @@ export function Shell() {
       </aside>
       <main className="main">
         <Routes>
-          <Route path="/" element={<div>工作台（建设中）</div>} />
+          <Route path="/" element={<WorkspacePage />} />
+          <Route path="/conversations/:id" element={<WorkspacePage />} />
+          <Route path="/transcribe" element={<TranscribePage />} />
           <Route path="/strategies" element={<StrategyLibraryPage kind="strategy" />} />
           <Route path="/factors" element={<StrategyLibraryPage kind="factor" />} />
           <Route path="/strategies/:id" element={<AssetDetailPage />} />

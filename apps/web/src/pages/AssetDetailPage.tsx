@@ -164,6 +164,20 @@ export function AssetDetailPage() {
     }
   };
 
+  // AI 修复：有校验错误时可用，创建修复会话并跳转
+  const aiFix = async () => {
+    setMessage("");
+    try {
+      const res = await apiFetch<{ conversation_id: number }>("/chat/runs", {
+        method: "POST",
+        body: JSON.stringify({ input: "AI 修复这个策略", active_strategy_id: Number(id) }),
+      });
+      navigate(`/conversations/${res.conversation_id}`);
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : "AI 修复发起失败");
+    }
+  };
+
   return (
     <div data-testid="asset-detail">
       <h2>{assetKind === "strategy" ? "策略详情" : "因子详情"}</h2>
@@ -243,6 +257,11 @@ export function AssetDetailPage() {
               [{e.category}] 行 {e.line}: {e.message}
             </div>
           ))}
+          {assetKind === "strategy" && (
+            <button data-testid="ai-fix-btn" onClick={() => void aiFix()}>
+              AI 修复
+            </button>
+          )}
         </div>
       )}
 

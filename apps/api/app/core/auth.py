@@ -26,9 +26,14 @@ def issue_token(user_id: int) -> str:
 
 def current_user_id(request: Request) -> int:
     auth = request.headers.get("Authorization", "")
-    if not auth.startswith("Bearer "):
+    token = ""
+    if auth.startswith("Bearer "):
+        token = auth.removeprefix("Bearer ").strip()
+    else:
+        # EventSource 无法携带请求头，允许 access_token 查询参数（开发期）。
+        token = (request.query_params.get("access_token") or "").strip()
+    if not token:
         raise ApiError("unauthenticated", "缺少认证信息")
-    token = auth.removeprefix("Bearer ").strip()
     user_id = _tokens.get(token)
     if user_id is None:
         raise ApiError("unauthenticated", "无效令牌")
