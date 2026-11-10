@@ -62,6 +62,27 @@ def terminal_event_data(run: RunModel) -> dict[str, Any]:
     return {"status": run.status, "error": run.error, "progress": run.progress}
 
 
+def _notify_and_settle(session: Session, run: RunModel) -> None:
+    """终态通知与钱包结算：完成/取消/失败通知；失败回退扣减（流水可核对）。"""
+    from app.services import notify as notify_service
+    from app.services import wallet as wallet_service
+
+    label = {
+        "strategy": "回测",
+        "factor": "因子分析",
+    }.get(run.kind, run.kind)
+    title = {
+        "succeeded": f"{label}任务完成",
+        "failed": f"{label}任务失败",
+        "cancelled": f"{label}任务已取消",
+    }.get(run.status, f"{label}任务{run.status}")
+    content = f"运行 {run.id} 状态 {run.status}" + (f"：{run.error}" if run.error else "")
+    notify_service.notify_task_terminal(session, run.user_id, "task", title, content)
+    if run.status == "failed":
+        wallet_service.refund(session, run.user_id, "backtest" if run.kind == "strategy" else "analysis", run.id)
+    session.commit()
+
+
 def _finish(session: Session, run_id: str, status: str, error: str | None, progress: int) -> None:
     run = session.get(RunModel, run_id)
     if run is None or run.status in TERMINAL_STATUSES:
@@ -74,6 +95,7 @@ def _finish(session: Session, run_id: str, status: str, error: str | None, progr
         # 取消请求到达前已结束：以真实终态收敛，不伪造 cancelled。
         pass
     append_event(session, run, "terminal", terminal_event_data(run))
+    _notify_and_settle(session, run)
 
 
 def execute_run(run_id: str) -> None:
@@ -91,6 +113,7 @@ def execute_run(run_id: str) -> None:
             run.status = "cancelled"
             run.finished_at = utcnow()
             append_event(session, run, "terminal", terminal_event_data(run))
+            _notify_and_settle(session, run)
             return
         run.status = "running"
         run.started_at = utcnow()

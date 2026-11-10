@@ -49,6 +49,7 @@ def create_app() -> FastAPI:
     from app.api.routes_sim_trade import router as sim_trade_router  # noqa: F401
     from app.api.routes_market import router as market_router  # noqa: F401
     from app.api.routes_skills import router as skills_router  # noqa: F401
+    from app.api.routes_system import system_router, wallet_router  # noqa: F401
 
     # 先注册仿真路由：/strategy/versioned-page 须先于 /strategy/{asset_id} 匹配
     app.include_router(simulation_router, prefix=API_PREFIX)
@@ -60,6 +61,9 @@ def create_app() -> FastAPI:
     app.include_router(tunings_router, prefix=API_PREFIX)
     app.include_router(market_router, prefix=API_PREFIX)
     app.include_router(skills_router, prefix=API_PREFIX)
+    # 通知与钱包：主站独立前缀（设计 §7.10）
+    app.include_router(system_router)
+    app.include_router(wallet_router)
 
     # 兜底：未匹配路径统一为 not_found 信封
     @app.exception_handler(404)

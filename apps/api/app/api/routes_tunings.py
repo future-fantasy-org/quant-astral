@@ -186,5 +186,11 @@ def apply_candidate(
     asset.parameters = parameters
     asset.updated_at = utcnow()
     cand.applied_at = utcnow()
+    from app.core import audit as audit_service
+
+    audit_service.audit(session, "tuning", "apply", user_id,
+                        {"tuning_id": tuning_id, "run_id": run_id,
+                         "strategy_id": asset.id,
+                         "requires_version_save": True})
     session.commit()
     return ok(_payload(asset))

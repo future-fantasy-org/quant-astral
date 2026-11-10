@@ -112,6 +112,12 @@ def create_tuning_task(
     source_params = _strategy_params(asset)
     code = asset.code or ""
 
+    # 受理点算力扣减：调优任务 50；余额不足 → quota_exceeded，任务不创建
+    from app.core import audit as audit_service
+    from app.services import wallet as wallet_service
+
+    wallet_service.charge(session, user_id, "tuning")
+
     task = TuningTaskModel(
         id=new_tuning_id(),
         strategy_id=asset.id,
@@ -152,6 +158,9 @@ def create_tuning_task(
         _add(run, dict(combo), effective, False)
 
     task.total_candidates = len(candidates)
+    audit_service.audit(session, "tuning", "create", user_id,
+                        {"tuning_id": task.id, "objective": task.objective,
+                         "total_candidates": task.total_candidates})
     session.commit()
     if autostart:
         start_drive(task.id)
@@ -236,6 +245,12 @@ def recompute_task_in_session(session: Session, tuning_id: str) -> TuningTaskMod
     if all_terminal and task.status == "running":
         task.status = "completed"
         task.finished_at = utcnow()
+        from app.services import notify as notify_service
+
+        notify_service.notify_task_terminal(
+            session, task.user_id, "task", "调优任务完成",
+            f"调优任务 {tuning_id} 完成：{completed} 成功 / {failed} 失败 / {cancelled} 取消",
+        )
     session.commit()
     return task
 
@@ -303,6 +318,15 @@ def cancel_tuning(session: Session, tuning_id: str, user_id: int) -> TuningTaskM
             cand.error = "任务取消"
     task.status = "cancelled"
     task.finished_at = utcnow()
+    # 取消即失败回退：退还任务受理扣减的算力（流水可核对）
+    from app.services import notify as notify_service
+    from app.services import wallet as wallet_service
+
+    wallet_service.refund(session, task.user_id, "tuning", tuning_id)
+    notify_service.notify_task_terminal(
+        session, task.user_id, "task", "调优任务已取消",
+        f"调优任务 {tuning_id} 已取消，算力扣减已回退",
+    )
     session.commit()
     # 运行中候选的最终状态由其执行线程收敛后经 recompute 刷新；此处先按当前快照汇总。
     recompute_counts_preserve_status(session, tuning_id)

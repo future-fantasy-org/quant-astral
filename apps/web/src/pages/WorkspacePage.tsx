@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { apiDownload, apiFetch, apiPage, getAuthHeaders, API_PREFIX_EXPORT } from "../api/client";
+import { useWallet } from "../state/wallet";
 import {
   applyEvent,
   emptyProjection,
@@ -195,6 +196,7 @@ export function WorkspacePage() {
       setSelectedSkills([]);
       setProjection(emptyProjection);
       setActiveRun({ id: res.run_id, status: res.status, events_url: res.events_url });
+      void useWallet.getState().refresh(); // 任务受理后刷新算力余额
       if (conversationId == null || res.conversation_id !== conversationId) {
         navigate(`/conversations/${res.conversation_id}`);
       } else {

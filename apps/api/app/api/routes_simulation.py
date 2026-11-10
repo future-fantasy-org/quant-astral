@@ -33,6 +33,14 @@ def _audit(acct: SimulationAccountModel, action: str, **detail: Any) -> None:
     acct.audit = entries
 
 
+def _gaudit(session: Session, acct: SimulationAccountModel, action: str, user_id: int, **detail: Any) -> None:
+    """全局审计账：仿真控制与版本切换跨域可查询。"""
+    from app.core import audit as audit_service
+
+    audit_service.audit(session, "simulation", action, user_id,
+                        {"account_id": acct.id, **detail})
+
+
 def _load_account(session: Session, account_id: int, user_id: int) -> SimulationAccountModel:
     acct = session.get(SimulationAccountModel, account_id)
     if acct is None:
@@ -232,6 +240,8 @@ def patch_account(
             acct.version_id = new_version_id
             # 审计：旧版本/新版本/时点
             _audit(acct, "version_switch", old_version_id=old, new_version_id=new_version_id)
+            _gaudit(session, acct, "version_switch", user_id,
+                    old_version_id=old, new_version_id=new_version_id)
     session.commit()
     return ok(_account_dict(session, acct))
 
@@ -257,6 +267,7 @@ def _start(session: Session, acct: SimulationAccountModel) -> dict[str, Any]:
     acct.status = "starting"
     acct.error = None
     _audit(acct, "start")
+    _gaudit(session, acct, "start", acct.user_id)
     session.commit()
     try:
         sim_runner.start(acct.id, acct.user_id, acct.market, version.code, acct.init_cash)
@@ -265,6 +276,12 @@ def _start(session: Session, acct: SimulationAccountModel) -> dict[str, Any]:
         acct.status = "failed"
         acct.error = str(exc)
         _audit(acct, "start_failed", error=str(exc))
+        from app.services import notify as notify_service
+
+        notify_service.notify_task_terminal(
+            session, acct.user_id, "task", "仿真控制失败",
+            f"仿真账户 {acct.id} 启动失败：{exc}",
+        )
         session.commit()
     session.expire_all()  # 运行器（独立 session）已推进状态，丢弃本会话缓存
     return _account_dict(session, session.get(SimulationAccountModel, acct.id))
@@ -279,6 +296,7 @@ def _stop(session: Session, acct: SimulationAccountModel) -> dict[str, Any]:
         raise ApiError("conflict", f"当前状态 {acct.status} 不允许停止")
     acct.status = "stopping"
     _audit(acct, "stop")
+    _gaudit(session, acct, "stop", acct.user_id)
     session.commit()
     runner = sim_runner.get_runner(acct.id)
     if runner is not None:
@@ -295,6 +313,7 @@ def _restart(session: Session, acct: SimulationAccountModel) -> dict[str, Any]:
     if acct.status not in _RESTART_ALLOWED:
         raise ApiError("conflict", f"当前状态 {acct.status} 不允许重启")
     _audit(acct, "restart")
+    _gaudit(session, acct, "restart", acct.user_id)
     session.commit()
     if acct.status == "running":
         _stop(session, acct)

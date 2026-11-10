@@ -13,6 +13,8 @@ import { WorkspacePage } from "./pages/WorkspacePage";
 import { MarketPage } from "./pages/MarketPage";
 import { TranscribePage } from "./pages/TranscribePage";
 import { initPrefs } from "./state/prefs";
+import { NotificationPanel } from "./components/NotificationPanel";
+import { WalletBadge } from "./components/WalletBadge";
 
 initPrefs();
 
@@ -34,6 +36,7 @@ export function Shell() {
     <div className="layout">
       <aside className="sidebar" data-testid="sidebar">
         <div className="logo">quant astral</div>
+        <WalletBadge />
         <nav>
           {NAV.map((n) => (
             <Link
@@ -45,6 +48,7 @@ export function Shell() {
             </Link>
           ))}
         </nav>
+        <NotificationPanel />
       </aside>
       <main className="main">
         <Routes>

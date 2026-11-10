@@ -120,6 +120,17 @@ def stock_pool(pool: str | None, market: str = "stock") -> list[str]:
     return list(DEFAULT_STOCK_POOL)
 
 
+def known_symbol(market: str, symbol: str) -> bool:
+    """数据覆盖范围校验：股票池/期货/ETF/基准指数之外视为无行情（数据不足）。"""
+    if symbol in BENCHMARK_SYMBOLS:
+        return True
+    if market == "futures":
+        return symbol in FUTURES_SYMBOLS
+    if market == "stock":
+        return symbol in DEFAULT_STOCK_POOL or symbol in ETF_SYMBOLS
+    return False
+
+
 def benchmark_klines(start: str, end: str) -> list[dict[str, Any]]:
     return get_klines("stock", "000001.SH", "1d", start, end)
 

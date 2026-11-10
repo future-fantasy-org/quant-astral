@@ -152,3 +152,11 @@ from app.models.simulation import (  # noqa: F401
 
 # QuantSkill 域模型
 from app.models.skill import SkillRunModel  # noqa: F401
+
+# 全局能力域模型（通知/钱包/审计）
+from app.models.global_models import (  # noqa: F401
+    AuditLogModel,
+    NotificationModel,
+    WalletLedgerModel,
+    WalletModel,
+)

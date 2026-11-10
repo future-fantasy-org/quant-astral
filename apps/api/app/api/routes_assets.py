@@ -170,12 +170,17 @@ def _list_versions(session: Session, kind: str, asset_id: int, user_id: int, off
 
 
 def _restore_version(session: Session, kind: str, asset_id: int, version_id: int, user_id: int) -> dict:
+    from app.core import audit as audit_service
+
     a = _load_asset(session, kind, asset_id, user_id)
     v = _load_version(session, a, version_id)
     a.code = v.code
     a.code_type = v.code_type
     a.parameters = v.parameters or {}
     a.revision += 1
+    audit_service.audit(session, "asset_version", "restore", user_id,
+                        {"asset_id": a.id, "kind": kind, "version_id": v.id,
+                         "version_number": v.version_number})
     session.commit()
     return _asset_dict(a)
 

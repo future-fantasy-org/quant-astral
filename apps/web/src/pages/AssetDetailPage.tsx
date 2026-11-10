@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { ApiClientError, apiFetch, apiPage, type Page } from "../api/client";
+import { useWallet } from "../state/wallet";
 
 export interface Asset {
   id: number;
@@ -158,6 +159,7 @@ export function AssetDetailPage() {
         headers: { "Idempotency-Key": crypto.randomUUID() },
         body: JSON.stringify({}),
       });
+      void useWallet.getState().refresh(); // 任务受理后刷新算力余额
       navigate(`/${assetKind === "factor" ? "factors" : "strategies"}/${id}/runs/${submitted.id}`);
     } catch (e) {
       setMessage(e instanceof Error ? e.message : "运行提交失败");

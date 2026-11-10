@@ -54,11 +54,19 @@ def _submit_run(
     existing = check_idempotency(key, fp)
     if existing is not None:
         return JSONResponse(content=ok(existing), status_code=200)
+    # 受理点算力扣减：回测 10 / 因子分析 10；余额不足 → quota_exceeded，任务不受理
+    from app.core import audit as audit_service
+    from app.services import wallet as wallet_service
+
+    wallet_service.charge(session, user_id, "backtest" if kind == "strategy" else "analysis")
     run = runs_service.create_run(
         session, kind, asset_id, user_id, market, code, code_type, params
     )
     payload = {"id": run.id, "status": run.status, "params": run.params}
     save_idempotency(key, fp, payload)
+    audit_service.audit(session, "run", "submit", user_id,
+                        {"run_id": run.id, "kind": kind, "asset_id": asset_id})
+    session.commit()
     runs_service.start_run(run.id)
     return JSONResponse(content=ok(payload), status_code=201)
 
@@ -165,6 +173,10 @@ def cancel_strategy_run(
     run = _load_run(session, run_id, user_id)
     if run.kind != "strategy":
         raise ApiError("not_found", "运行不存在")
+    from app.core import audit as audit_service
+
+    audit_service.audit(session, "run", "cancel", user_id, {"run_id": run.id})
+    session.commit()
     return ok(runs_service.run_summary(runs_service.request_cancel(session, run)))
 
 
@@ -270,6 +282,10 @@ def cancel_factor_run(
     run = _load_run(session, run_id, user_id)
     if run.kind != "factor":
         raise ApiError("not_found", "运行不存在")
+    from app.core import audit as audit_service
+
+    audit_service.audit(session, "run", "cancel", user_id, {"run_id": run.id})
+    session.commit()
     return ok(runs_service.run_summary(runs_service.request_cancel(session, run)))
 
 

@@ -47,7 +47,7 @@ export async function apiFetch<T>(
     },
   });
   const body = (await res.json()) as Envelope<T>;
-  if (res.ok && body.code === 0) return body.data;
+  if (res.ok && (body.code === 0 || body.code === "0")) return body.data;
   throw new ApiClientError(
     String(body.code),
     body.message,
@@ -82,7 +82,7 @@ export async function apiFetchFull<T>(
     },
   });
   const body = (await res.json()) as Envelope<T>;
-  if (res.ok && body.code === 0) return body.data;
+  if (res.ok && (body.code === 0 || body.code === "0")) return body.data;
   throw new ApiClientError(
     String(body.code),
     body.message,

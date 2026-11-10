@@ -410,14 +410,29 @@ def load_user_module(code: str) -> dict[str, Any]:
 def build_run_data(params: dict[str, Any], market: str) -> tuple[dict[str, list], list[dict[str, Any]]]:
     start = str(params.get("period_start", "20230101"))
     end = str(params.get("period_end", "20231231"))
+    if not market_data.trading_days(start, end):
+        # 数据不足：区间内无交易日，禁止生成误导性的成功指标（§11 数据不足）
+        raise ValueError(
+            f"insufficient_data: 回测区间 {start}~{end} 无可用行情（请检查 period_start/period_end）"
+        )
     symbols = params.get("symbols")
     if not symbols:
         symbols = market_data.stock_pool(None, "futures" if market == "futures" else "stock")
         if market == "futures":
             symbols = list(market_data.FUTURES_SYMBOLS.keys())
+    unknown = [
+        s for s in symbols
+        if not market_data.known_symbol(market, s)
+    ]
+    if unknown:
+        raise ValueError(
+            f"insufficient_data: 无行情数据 symbol={','.join(unknown)}（不在数据覆盖范围内）"
+        )
     data = {sym: market_data.get_klines(market, sym, "1d", start, end) for sym in symbols}
     benchmark_symbol = params.get("standard_symbol") or "000001.SH"
     benchmark = market_data.get_klines("stock", benchmark_symbol, "1d", start, end)
+    if not benchmark:
+        raise ValueError(f"insufficient_data: 基准 {benchmark_symbol} 在 {start}~{end} 无行情")
     return data, benchmark
 
 

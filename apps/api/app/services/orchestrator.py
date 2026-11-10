@@ -110,6 +110,19 @@ def _finish(session: Session, run: AgentRunModel, status: str, error: str | None
     run.finished_at = utcnow()
     append_event(session, run, "run_terminal", {"status": status, "error": error})
     _persist_parts(session, run)
+    # 终态通知 + 失败回退对话算力扣减（流水可核对）
+    from app.services import notify as notify_service
+    from app.services import wallet as wallet_service
+
+    title = {"succeeded": "对话任务完成", "failed": "对话任务失败",
+             "cancelled": "对话任务已取消"}.get(status, f"对话任务{status}")
+    notify_service.notify_task_terminal(
+        session, run.user_id, "task", title,
+        f"运行 {run.id} 状态 {status}" + (f"：{error}" if error else ""),
+    )
+    if status == "failed":
+        wallet_service.refund(session, run.user_id, "chat", run.id)
+    session.commit()
 
 
 # ---------------------------------------------------------------------------

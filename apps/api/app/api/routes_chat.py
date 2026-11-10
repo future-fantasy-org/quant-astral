@@ -248,6 +248,10 @@ def submit_agent_run(
         ctx["active_strategy_id"] = int(body["active_strategy_id"])
     if body.get("skill_id"):
         ctx["skill_id"] = body["skill_id"]
+    # 受理点算力扣减：对话 run 5；余额不足 → quota_exceeded
+    from app.services import wallet as wallet_service
+
+    wallet_service.charge(session, user_id, "chat")
     run, user_msg, assistant_msg = orchestrator.accept_run(
         session,
         conversation=conversation,
@@ -375,6 +379,12 @@ def resolve_approval_endpoint(
         raise ApiError("conflict", "审批已过期，请重新发起")
     except ValueError:
         raise ApiError("conflict", "运行已不在等待审批状态")
+    from app.core import audit as audit_service
+
+    audit_service.audit(session, "approval", "resolve", user_id,
+                        {"run_id": run_id, "approval_id": approval_id,
+                         "kind": a.kind, "decision": decision, "result": result})
+    session.commit()
     return ok(
         {
             "approval_id": a.id,
