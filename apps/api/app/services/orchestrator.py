@@ -25,8 +25,7 @@ from app.models import (
 )
 from app.services.validator import validate_factor_code, validate_strategy_code
 
-TERMINAL_STATUSES = {"succeeded", "failed", "cancelled"}
-ACTIVE_RUN_STATUSES = {"running", "waiting_approval"}
+from app.models.enums import ACTIVE_RUN_STATUSES, TERMINAL_STATUSES  # 单一来源：app/models/enums.py
 
 execution_mode = "thread"
 
@@ -103,26 +102,10 @@ def append_event(session: Session, run: AgentRunModel, event_type: str, data: An
 
 
 def _finish(session: Session, run: AgentRunModel, status: str, error: str | None = None) -> None:
-    if run.status in TERMINAL_STATUSES:
-        return
-    run.status = status
-    run.error = error
-    run.finished_at = utcnow()
-    append_event(session, run, "run_terminal", {"status": status, "error": error})
-    _persist_parts(session, run)
-    # 终态通知 + 失败回退对话算力扣减（流水可核对）
-    from app.services import notify as notify_service
-    from app.services import wallet as wallet_service
+    # 终态收敛单一入口（run_terminal 事件、部件持久化、通知、失败退款）
+    from app.services.terminal import finalize_run
 
-    title = {"succeeded": "对话任务完成", "failed": "对话任务失败",
-             "cancelled": "对话任务已取消"}.get(status, f"对话任务{status}")
-    notify_service.notify_task_terminal(
-        session, run.user_id, "task", title,
-        f"运行 {run.id} 状态 {status}" + (f"：{error}" if error else ""),
-    )
-    if status == "failed":
-        wallet_service.refund(session, run.user_id, "chat", run.id)
-    session.commit()
+    finalize_run(session, run, status, error=error, persist=_persist_parts)
 
 
 # ---------------------------------------------------------------------------
@@ -658,11 +641,10 @@ def request_agent_cancel(session: Session, run: AgentRunModel) -> AgentRunModel:
     if run.status in TERMINAL_STATUSES:
         return run
     run.cancel_requested = True
-    run.status = "cancelled"
-    run.finished_at = utcnow()
-    append_event(session, run, "run_terminal", {"status": "cancelled", "error": None})
-    _persist_parts(session, run)
-    session.commit()
+    # 取消接口不触发通知与退款（与既有行为一致）
+    from app.services.terminal import finalize_run
+
+    finalize_run(session, run, "cancelled", notify=False, persist=_persist_parts)
     return run
 
 

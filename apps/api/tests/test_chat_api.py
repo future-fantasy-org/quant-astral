@@ -346,6 +346,56 @@ def test_cancel_waiting_approval_run(client, u1):
 
 
 # ---------------------------------------------------------------------------
+# 重试
+# ---------------------------------------------------------------------------
+
+
+def test_retry_terminal_run_links_original(client, u1):
+    d = client.post(f"{P}/chat/runs", json={"input": "聊聊", "model": "gpt-x", "approval_mode": "auto"},
+                    headers=u1).json()["data"]
+    wait_run_terminal(client, u1, d["run_id"])
+    r = client.post(f"{P}/chat/runs/{d['run_id']}/retry", headers=u1)
+    assert r.status_code == 202, r.text
+    data = r.json()["data"]
+    assert data["retried_from_run_id"] == d["run_id"]
+    assert data["run_id"] != d["run_id"]
+    assert data["conversation_id"] == d["conversation_id"]
+    assert data["events_url"] == f"/chat/runs/{data['run_id']}/events"
+    wait_run_terminal(client, u1, data["run_id"])
+    from app.db import get_session
+
+    session = get_session()
+    try:
+        new_run = session.get(AgentRunModel, data["run_id"])
+        assert new_run.retried_from_run_id == d["run_id"]
+        # 原 run 的输入/模型/审批模式被继承
+        assert new_run.input == "聊聊"
+        assert new_run.model == "gpt-x"
+        assert new_run.approval_mode == "auto"
+    finally:
+        session.close()
+
+
+def test_retry_non_terminal_run_conflict(client, u1):
+    # 直接构造 running 状态（不启动执行线程，避免 mock LLM 过快收敛到终态）
+    from app.db import get_session
+    from app.models import ConversationModel
+
+    session = get_session()
+    try:
+        conv = ConversationModel(user_id=1, title="重试冲突")
+        session.add(conv)
+        session.commit()
+        run, _u, _a = orchestrator.accept_run(session, conversation=conv, user_id=1, input_text="聊聊")
+        run_id = run.id
+    finally:
+        session.close()
+    r = client.post(f"{P}/chat/runs/{run_id}/retry", headers=u1)
+    assert r.status_code == 409
+    assert r.json()["code"] == "conflict"
+
+
+# ---------------------------------------------------------------------------
 # 反馈与重发
 # ---------------------------------------------------------------------------
 

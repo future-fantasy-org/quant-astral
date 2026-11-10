@@ -42,6 +42,7 @@ def create_app() -> FastAPI:
 
     # 后续切片在此注册资源路由。
     from app.api.routes_assets import router as assets_router  # noqa: F401
+    from app.api.routes_factors import router as factors_router  # noqa: F401
     from app.api.routes_runs import router as runs_router  # noqa: F401
     from app.api.routes_chat import router as chat_router  # noqa: F401
     from app.api.routes_tunings import router as tunings_router  # noqa: F401
@@ -56,6 +57,7 @@ def create_app() -> FastAPI:
     # 交易数据接口：独立前缀（设计 §7.7），同样走统一信封
     app.include_router(sim_trade_router, prefix="/pandaApi/poc/trade")
     app.include_router(assets_router, prefix=API_PREFIX)
+    app.include_router(factors_router, prefix=API_PREFIX)
     app.include_router(runs_router, prefix=API_PREFIX)
     app.include_router(chat_router, prefix=API_PREFIX)
     app.include_router(tunings_router, prefix=API_PREFIX)

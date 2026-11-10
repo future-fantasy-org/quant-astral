@@ -15,6 +15,7 @@ import traceback
 from typing import Any
 
 from app.engine.factor_base import Factor
+from app.engine.metrics import _std  # 样本标准差统一口径，收敛单一实现
 from app.services import market_data
 
 
@@ -54,13 +55,6 @@ def _ranks(xs: list[float]) -> list[float]:
         i = j + 1
     return ranks
 
-
-def _std(xs: list[float]) -> float | None:
-    n = len(xs)
-    if n < 2:
-        return None
-    m = sum(xs) / n
-    return math.sqrt(sum((x - m) ** 2 for x in xs) / (n - 1))
 
 
 # ---------------------------------------------------------------------------

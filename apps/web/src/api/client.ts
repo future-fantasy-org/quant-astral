@@ -34,11 +34,13 @@ export function getAuthHeaders(): Record<string, string> {
   return { Authorization: `Bearer ${token}` };
 }
 
-export async function apiFetch<T>(
+/** 内部共享实现：发起请求并解包业务信封；unwrap=false 时返回原始 Response（下载用）。 */
+async function request<T>(
   path: string,
-  init: RequestInit = {}
+  init: RequestInit,
+  unwrap: boolean
 ): Promise<T> {
-  const res = await fetch(`${API_PREFIX}${path}`, {
+  const res = await fetch(path, {
     ...init,
     headers: {
       "Content-Type": "application/json",
@@ -46,6 +48,7 @@ export async function apiFetch<T>(
       ...(init.headers ?? {}),
     },
   });
+  if (!unwrap) return res as unknown as T;
   const body = (await res.json()) as Envelope<T>;
   if (res.ok && (body.code === 0 || body.code === "0")) return body.data;
   throw new ApiClientError(
@@ -54,6 +57,13 @@ export async function apiFetch<T>(
     body.trace_id,
     res.status
   );
+}
+
+export async function apiFetch<T>(
+  path: string,
+  init: RequestInit = {}
+): Promise<T> {
+  return request<T>(`${API_PREFIX}${path}`, init, true);
 }
 
 export async function apiPage<T>(
@@ -73,26 +83,23 @@ export async function apiFetchFull<T>(
   path: string,
   init: RequestInit = {}
 ): Promise<T> {
-  const res = await fetch(path, {
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...getAuthHeaders(),
-      ...(init.headers ?? {}),
-    },
-  });
-  const body = (await res.json()) as Envelope<T>;
-  if (res.ok && (body.code === 0 || body.code === "0")) return body.data;
-  throw new ApiClientError(
-    String(body.code),
-    body.message,
-    body.trace_id,
-    res.status
-  );
+  return request<T>(path, init, true);
 }
 
 /** 全路径下载（日志时间范围导出、日报 Excel）。 */
 export async function apiDownloadFull(path: string, filename: string): Promise<void> {
+  await download(path, filename);
+}
+
+export const API_PREFIX_EXPORT = API_PREFIX; // 语义别名：导出链接用
+
+/** 导出链接（带鉴权下载由调用方拦截处理）；测试断言运行 id 在链接中。 */
+export function exportUrl(path: string): string {
+  return `${API_PREFIX}${path}`;
+}
+
+/** 鉴权下载共享实现：拉取二进制并触发浏览器保存。 */
+async function download(path: string, filename: string): Promise<void> {
   const res = await fetch(path, { headers: getAuthHeaders() });
   if (!res.ok) throw new ApiClientError("download_failed", `下载失败 (${res.status})`, "", res.status);
   const blob = await res.blob();
@@ -106,24 +113,7 @@ export async function apiDownloadFull(path: string, filename: string): Promise<v
   URL.revokeObjectURL(url);
 }
 
-export const API_PREFIX_EXPORT = API_PREFIX; // 语义别名：导出链接用
-
-/** 导出链接（带鉴权下载由调用方拦截处理）；测试断言运行 id 在链接中。 */
-export function exportUrl(path: string): string {
-  return `${API_PREFIX}${path}`;
-}
-
 /** 鉴权下载二进制/文本资源（CSV/PDF），触发浏览器下载。 */
 export async function apiDownload(path: string, filename: string): Promise<void> {
-  const res = await fetch(`${API_PREFIX}${path}`, { headers: getAuthHeaders() });
-  if (!res.ok) throw new ApiClientError("download_failed", `下载失败 (${res.status})`, "", res.status);
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
+  await download(`${API_PREFIX}${path}`, filename);
 }

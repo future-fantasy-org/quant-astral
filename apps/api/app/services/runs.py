@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 import threading
 import uuid
 from typing import Any, Callable
@@ -10,7 +11,8 @@ from sqlalchemy.orm import Session
 
 from app.models import RunModel, RunResultModel, utcnow
 
-TERMINAL_STATUSES = {"succeeded", "failed", "cancelled"}
+from app.models.enums import TERMINAL_STATUSES  # 单一来源：app/models/enums.py
+from app.services import terminal
 
 # 测试可切换 inline 同步执行，保证确定性。
 execution_mode = "thread"
@@ -58,44 +60,12 @@ def append_event(session: Session, run: RunModel, event_type: str, data: Any) ->
     return run.event_seq
 
 
-def terminal_event_data(run: RunModel) -> dict[str, Any]:
-    return {"status": run.status, "error": run.error, "progress": run.progress}
-
-
-def _notify_and_settle(session: Session, run: RunModel) -> None:
-    """终态通知与钱包结算：完成/取消/失败通知；失败回退扣减（流水可核对）。"""
-    from app.services import notify as notify_service
-    from app.services import wallet as wallet_service
-
-    label = {
-        "strategy": "回测",
-        "factor": "因子分析",
-    }.get(run.kind, run.kind)
-    title = {
-        "succeeded": f"{label}任务完成",
-        "failed": f"{label}任务失败",
-        "cancelled": f"{label}任务已取消",
-    }.get(run.status, f"{label}任务{run.status}")
-    content = f"运行 {run.id} 状态 {run.status}" + (f"：{run.error}" if run.error else "")
-    notify_service.notify_task_terminal(session, run.user_id, "task", title, content)
-    if run.status == "failed":
-        wallet_service.refund(session, run.user_id, "backtest" if run.kind == "strategy" else "analysis", run.id)
-    session.commit()
-
-
 def _finish(session: Session, run_id: str, status: str, error: str | None, progress: int) -> None:
     run = session.get(RunModel, run_id)
-    if run is None or run.status in TERMINAL_STATUSES:
+    if run is None:
         return
-    run.status = status
-    run.error = error
-    run.progress = progress
-    run.finished_at = utcnow()
-    if run.cancel_requested and status in ("succeeded", "failed"):
-        # 取消请求到达前已结束：以真实终态收敛，不伪造 cancelled。
-        pass
-    append_event(session, run, "terminal", terminal_event_data(run))
-    _notify_and_settle(session, run)
+    # 终态收敛单一入口（含 terminal 事件、通知、失败退款）；已终态幂等保持。
+    terminal.finalize_run(session, run, status, error=error, progress=progress)
 
 
 def execute_run(run_id: str) -> None:
@@ -110,10 +80,7 @@ def execute_run(run_id: str) -> None:
         if run is None or run.status != "queued":
             return
         if run.cancel_requested:
-            run.status = "cancelled"
-            run.finished_at = utcnow()
-            append_event(session, run, "terminal", terminal_event_data(run))
-            _notify_and_settle(session, run)
+            terminal.finalize_run(session, run, "cancelled")
             return
         run.status = "running"
         run.started_at = utcnow()
@@ -134,7 +101,41 @@ def execute_run(run_id: str) -> None:
                 output = {"ok": False, "error": "策略执行超时"}
             except Exception as exc:
                 output = {"ok": False, "error": str(exc)}
+        elif execution_mode == "thread":
+            # 生产模式：因子分析用户代码子进程隔离，不在 API 进程内 import 用户代码
+            import json as _json
+            from pathlib import Path as _Path
+
+            from app.engine.sandbox_limits import BACKTEST_CPU_SECONDS, make_preexec_fn
+
+            payload = _json.dumps(
+                {
+                    "code": run.code,
+                    "code_type": run.code_type or "formula",
+                    "params": run.params,
+                    "market": run.market,
+                },
+                ensure_ascii=False,
+            )
+            api_root = str(_Path(__file__).resolve().parents[2])
+            try:
+                proc = subprocess.run(  # noqa: S603
+                    [sys.executable, "-m", "app.engine.factor_runner"],
+                    input=payload,
+                    capture_output=True,
+                    text=True,
+                    timeout=120.0,
+                    cwd=api_root,
+                    preexec_fn=make_preexec_fn(BACKTEST_CPU_SECONDS),
+                )
+                lines = [ln for ln in proc.stdout.strip().splitlines() if ln.strip()]
+                output = _json.loads(lines[-1]) if lines else {"ok": False, "error": "因子分析无输出"}
+            except subprocess.TimeoutExpired:
+                output = {"ok": False, "error": "因子分析执行超时"}
+            except Exception as exc:
+                output = {"ok": False, "error": str(exc)}
         else:
+            # inline（测试确定性）：进程内直执行
             output = execute_factor_safe(
                 run.code, run.code_type or "formula", run.params, run.market
             )
@@ -168,9 +169,8 @@ def request_cancel(session: Session, run: RunModel) -> RunModel:
         return run
     run.cancel_requested = True
     if run.status == "queued":
-        run.status = "cancelled"
-        run.finished_at = utcnow()
-        append_event(session, run, "terminal", terminal_event_data(run))
+        # 取消请求不触发终态通知（与既有行为一致）
+        terminal.finalize_run(session, run, "cancelled", notify=False)
     elif run.status == "running":
         run.status = "cancelling"
         append_event(session, run, "progress", {"progress": run.progress, "message": "取消请求已受理"})

@@ -1,12 +1,81 @@
 import { useCallback, useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { apiFetch, apiPage } from "../api/client";
 import { EquityChart, MetricCard, NonTerminalBanner, fmtPct } from "../components/run";
 import type { RunSummary } from "./BacktestResultPage";
 
+/** 转策略表单字段定义：按 market 区分（§5.3 选股配置）。 */
+interface ToStrategyField {
+  key: string;
+  label: string;
+  type?: "text" | "number" | "select" | "checkbox";
+  options?: { value: string | number; label: string }[];
+  step?: string;
+}
+
+const STOCK_FIELDS: ToStrategyField[] = [
+  { key: "strategy_name", label: "策略名称" },
+  { key: "stock_pool", label: "股票池" },
+  { key: "period_start", label: "开始日期" },
+  { key: "period_end", label: "结束日期" },
+  { key: "init_cash", label: "初始资金", type: "number", step: "1" },
+  {
+    key: "factor_direction", label: "因子方向", type: "select",
+    options: [{ value: 1, label: "正（值越大越好）" }, { value: -1, label: "负（值越小越好）" }],
+  },
+  { key: "adjustment_cycle", label: "调仓周期（交易日）", type: "number", step: "1" },
+  { key: "top_n", label: "Top-N 选股数", type: "number", step: "1" },
+  {
+    key: "weight_method", label: "加权方式", type: "select",
+    options: [{ value: "equal", label: "等权" }, { value: "factor_weight", label: "因子加权" }],
+  },
+  { key: "position_per_stock", label: "单股仓位上限", type: "number", step: "0.01" },
+  { key: "switch_buffer", label: "换仓缓冲", type: "number", step: "0.01" },
+  { key: "min_hold_days", label: "最短持有（交易日）", type: "number", step: "1" },
+  { key: "take_profit", label: "止盈（可选）", type: "number", step: "0.01" },
+  { key: "stop_loss", label: "止损（可选）", type: "number", step: "0.01" },
+  { key: "exclude_st", label: "剔除 ST 股", type: "checkbox" },
+];
+
+const FUTURES_FIELDS: ToStrategyField[] = [
+  { key: "strategy_name", label: "策略名称" },
+  { key: "period_start", label: "开始日期" },
+  { key: "period_end", label: "结束日期" },
+  { key: "init_cash", label: "初始资金", type: "number", step: "1" },
+  {
+    key: "factor_direction", label: "因子方向", type: "select",
+    options: [{ value: 1, label: "正（值越大越好）" }, { value: -1, label: "负（值越小越好）" }],
+  },
+  { key: "adjustment_cycle", label: "调仓周期（交易日）", type: "number", step: "1" },
+  { key: "hold_count", label: "持仓合约数", type: "number", step: "1" },
+  { key: "lots_per_symbol", label: "每合约手数", type: "number", step: "1" },
+  { key: "switch_buffer", label: "换仓缓冲", type: "number", step: "0.01" },
+  { key: "min_hold_days", label: "最短持有（交易日）", type: "number", step: "1" },
+  { key: "take_profit", label: "止盈（可选）", type: "number", step: "0.01" },
+  { key: "stop_loss", label: "止损（可选）", type: "number", step: "0.01" },
+];
+
+function defaultForm(market: string): Record<string, string | number | boolean> {
+  if (market === "futures") {
+    return {
+      strategy_name: "", period_start: "20230101", period_end: "20251231",
+      init_cash: 1000000, factor_direction: 1, adjustment_cycle: 5,
+      hold_count: 3, lots_per_symbol: 1, switch_buffer: 0.1, min_hold_days: 3,
+      take_profit: "", stop_loss: "",
+    };
+  }
+  return {
+    strategy_name: "", stock_pool: "沪深300", period_start: "20230101", period_end: "20251231",
+    init_cash: 1000000, factor_direction: 1, adjustment_cycle: 5, top_n: 10,
+    weight_method: "equal", position_per_stock: 0.1, switch_buffer: 0.1, min_hold_days: 3,
+    take_profit: "", stop_loss: "", exclude_st: false,
+  };
+}
+
 interface FactorRunDetail {
   id: string;
   factor_id: number | null;
+  market: string;
   status: string;
   progress: number;
   error: string | null;
@@ -43,6 +112,10 @@ export function FactorResultPage() {
   const [run, setRun] = useState<FactorRunDetail | null>(null);
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [error, setError] = useState("");
+  const [toStrategyOpen, setToStrategyOpen] = useState(false);
+  const [form, setForm] = useState<Record<string, string | number | boolean>>(() => defaultForm("stock"));
+  const [toStrategyMsg, setToStrategyMsg] = useState<{ strategyId: number } | null>(null);
+  const [toStrategyError, setToStrategyError] = useState("");
 
   const loadRun = useCallback(async (rid: string) => {
     try {
@@ -70,6 +143,27 @@ export function FactorResultPage() {
   }, [run, loadRun]);
 
   const succeeded = run?.status === "succeeded";
+  const fields = run?.market === "futures" ? FUTURES_FIELDS : STOCK_FIELDS;
+
+  const submitToStrategy = async () => {
+    if (!id) return;
+    setToStrategyError("");
+    try {
+      const payload: Record<string, unknown> = { ...form };
+      // 可选数值字段留空则不上送
+      for (const k of ["take_profit", "stop_loss"]) {
+        if (payload[k] === "" || payload[k] === undefined) delete payload[k];
+      }
+      const data = await apiFetch<{ strategy_id: number; conversation_id: number }>(
+        `/factor/${id}/to-strategy`,
+        { method: "POST", body: JSON.stringify(payload) }
+      );
+      setToStrategyMsg({ strategyId: data.strategy_id });
+    } catch (e) {
+      setToStrategyError(e instanceof Error ? e.message : "提交失败");
+    }
+  };
+
   const groupCurve = run?.return_chart?.group_curve ?? [];
   // 分组累计收益曲线：取 group_1..N 折线（SVG 复用净值组件按组绘制一条主组线即可读）
   const firstGroupSeries = groupCurve.map((p) => ({
@@ -167,7 +261,91 @@ export function FactorResultPage() {
 
           <h3>分析参数快照</h3>
           <pre data-testid="params-snapshot">{JSON.stringify(run.parameters, null, 2)}</pre>
+
+          <button
+            data-testid="to-strategy-btn"
+            onClick={() => {
+              setForm(defaultForm(run.market));
+              setToStrategyMsg(null);
+              setToStrategyError("");
+              setToStrategyOpen(true);
+            }}
+          >
+            转策略
+          </button>
         </>
+      )}
+
+      {toStrategyOpen && (
+        <div data-testid="to-strategy-modal" role="dialog" aria-label="因子转策略">
+          <h3>因子转策略（{run?.market === "futures" ? "期货" : "股票"}选股配置）</h3>
+          {toStrategyMsg ? (
+            <div data-testid="to-strategy-success">
+              策略已入库，请检查代码并另行运行回测。{" "}
+              <Link to={`/strategies/${toStrategyMsg.strategyId}`}>查看策略详情</Link>
+              <div>
+                <button onClick={() => setToStrategyOpen(false)}>关闭</button>
+              </div>
+            </div>
+          ) : (
+            <>
+              {fields.map((f) =>
+                f.type === "checkbox" ? (
+                  <label key={f.key} data-testid={`field-${f.key}`}>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(form[f.key])}
+                      onChange={(e) => setForm({ ...form, [f.key]: e.target.checked })}
+                    />{" "}
+                    {f.label}
+                  </label>
+                ) : f.type === "select" ? (
+                  <label key={f.key} data-testid={`field-${f.key}`}>
+                    {f.label}{" "}
+                    <select
+                      value={String(form[f.key])}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          [f.key]:
+                            f.options && typeof f.options[0].value === "number"
+                              ? Number(e.target.value)
+                              : e.target.value,
+                        })
+                      }
+                    >
+                      {f.options?.map((o) => (
+                        <option key={String(o.value)} value={String(o.value)}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : (
+                  <label key={f.key} data-testid={`field-${f.key}`}>
+                    {f.label}{" "}
+                    <input
+                      type={f.type === "number" ? "number" : "text"}
+                      step={f.step}
+                      value={String(form[f.key] ?? "")}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          [f.key]: f.type === "number" ? e.target.value : e.target.value,
+                        })
+                      }
+                    />
+                  </label>
+                )
+              )}
+              {toStrategyError && <div role="alert">{toStrategyError}</div>}
+              <button data-testid="to-strategy-submit" onClick={() => void submitToStrategy()}>
+                提交
+              </button>
+              <button onClick={() => setToStrategyOpen(false)}>取消</button>
+            </>
+          )}
+        </div>
       )}
     </div>
   );

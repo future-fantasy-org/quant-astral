@@ -58,6 +58,7 @@ class AgentRunModel(Base):
     events: Mapped[list] = mapped_column(JSON, default=list)
     event_seq: Mapped[int] = mapped_column(Integer, default=0)
     cancel_requested: Mapped[bool] = mapped_column(Boolean, default=False)
+    retried_from_run_id: Mapped[str | None] = mapped_column(String(64), nullable=True)  # 重试来源
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

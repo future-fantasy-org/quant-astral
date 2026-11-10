@@ -278,6 +278,52 @@ def submit_agent_run(
     )
 
 
+@router.post("/chat/runs/{run_id}/retry")
+def retry_agent_run(
+    run_id: str,
+    session: Session = Depends(get_session),
+    user_id: int = Depends(require_user),
+):
+    """重试失败/取消的终态运行：以原 run 输入/模型/审批模式/上下文原子创建新运行。"""
+    run = _load_agent_run(session, run_id, user_id)
+    if run.status not in orchestrator.TERMINAL_STATUSES:
+        raise ApiError("conflict", "仅 failed/cancelled 终态运行可重试")
+    conversation = session.get(ConversationModel, run.conversation_id)
+    if conversation is None:
+        raise ApiError("not_found", "原运行所属会话不存在")
+    # 受理点算力扣减：重试同样按对话 run 计费；余额不足 → quota_exceeded
+    from app.services import wallet as wallet_service
+
+    wallet_service.charge(session, user_id, "chat")
+    ctx = dict(run.context or {})
+    ctx["retried_from_run_id"] = run.id
+    new_run, user_msg, assistant_msg = orchestrator.accept_run(
+        session,
+        conversation=conversation,
+        user_id=user_id,
+        input_text=run.input,
+        model=run.model,
+        reasoning_effort=run.reasoning_effort,
+        approval_mode=run.approval_mode,
+        context=ctx,
+    )
+    new_run.retried_from_run_id = run.id
+    session.commit()
+    orchestrator.start_agent_run(new_run.id)
+    return JSONResponse(
+        content=ok(
+            {
+                "conversation_id": conversation.id,
+                "run_id": new_run.id,
+                "retried_from_run_id": run.id,
+                "status": new_run.status,
+                "events_url": f"/chat/runs/{new_run.id}/events",
+            }
+        ),
+        status_code=202,
+    )
+
+
 @router.post("/chat/runs/{run_id}/cancel")
 def cancel_agent_run(
     run_id: str,

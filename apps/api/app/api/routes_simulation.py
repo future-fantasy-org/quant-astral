@@ -233,15 +233,31 @@ def patch_account(
         if acct.status != "stopped":
             raise ApiError("conflict", "版本切换须在停止状态下进行")
         v = session.get(AssetVersionModel, new_version_id)
-        if v is None or v.asset_id != acct.strategy_id:
+        if v is None:
             raise ApiError("not_found", "版本不存在")
-        old = acct.version_id
-        if new_version_id != old:
-            acct.version_id = new_version_id
-            # 审计：旧版本/新版本/时点
-            _audit(acct, "version_switch", old_version_id=old, new_version_id=new_version_id)
+        # 跨策略切换：version_id 可属于另一策略；须同用户、市场能力兼容（排除 ETF）
+        new_strategy = session.get(AssetModel, v.asset_id)
+        if new_strategy is None or new_strategy.kind != "strategy":
+            raise ApiError("not_found", "版本不存在")
+        check_ownership(new_strategy.user_id, user_id)
+        if new_strategy.reference_market == "etf":
+            raise ApiError("invalid_param", "仿真盘暂不支持 ETF 策略")
+        if new_strategy.market != acct.market:
+            raise ApiError("invalid_param", "新策略市场能力与账户当前市场不兼容")
+        old_strategy_id = acct.strategy_id
+        old_version_id = acct.version_id
+        if new_version_id != old_version_id or new_strategy.id != old_strategy_id:
+            acct.version_id = v.id
+            acct.strategy_id = new_strategy.id
+            # 切换后账户市场跟随新策略（同市场能力校验已通过）
+            acct.market = new_strategy.market
+            # 审计：旧策略/旧版本/新策略/新版本/时点
+            _audit(acct, "version_switch", old_strategy_id=old_strategy_id,
+                   old_version_id=old_version_id, new_strategy_id=new_strategy.id,
+                   new_version_id=v.id)
             _gaudit(session, acct, "version_switch", user_id,
-                    old_version_id=old, new_version_id=new_version_id)
+                    old_strategy_id=old_strategy_id, old_version_id=old_version_id,
+                    new_strategy_id=new_strategy.id, new_version_id=v.id)
     session.commit()
     return ok(_account_dict(session, acct))
 

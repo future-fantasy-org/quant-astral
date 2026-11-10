@@ -20,11 +20,11 @@ def request_fingerprint(method: str, path: str, body: Any) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def check_idempotency(key: str, fingerprint: str) -> dict[str, Any] | None:
-    """返回首次提交的结果快照；指纹不同则抛冲突。"""
+def check_idempotency(key: str, fingerprint: str, ttl: int | None = None) -> dict[str, Any] | None:
+    """返回首次提交的结果快照；指纹不同则抛冲突。ttl 可覆盖默认窗口。"""
     now = time.time()
     rec = _store.get(key)
-    if rec and now - rec["ts"] < _TTL:
+    if rec and now - rec["ts"] < (ttl if ttl is not None else _TTL):
         if rec["fingerprint"] != fingerprint:
             raise ApiError("conflict", "幂等键已绑定不同请求内容")
         return rec["result"]

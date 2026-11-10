@@ -453,6 +453,8 @@ def execute_backtest(
         ensure_ascii=False,
     )
     api_root = str(Path(__file__).resolve().parents[2])
+    from app.engine.sandbox_limits import BACKTEST_CPU_SECONDS, make_preexec_fn
+
     proc = subprocess.run(  # noqa: S603
         [sys.executable, "-m", "app.engine.user_runner"],
         input=payload,
@@ -460,6 +462,7 @@ def execute_backtest(
         text=True,
         timeout=timeout,
         cwd=api_root,
+        preexec_fn=make_preexec_fn(BACKTEST_CPU_SECONDS),
     )
     if proc.returncode != 0:
         err = proc.stderr.strip().splitlines()[-1] if proc.stderr.strip() else "unknown error"

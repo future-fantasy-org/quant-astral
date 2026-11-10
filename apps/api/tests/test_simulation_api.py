@@ -384,3 +384,68 @@ def test_source_code_returns_version_snapshot(client, u1):
     r = client.get(f"{T}/{acct}/source-code", headers=u1)
     assert r.status_code == 200
     assert STOCK_CODE in r.json()["data"]["code"]
+
+
+# ---------------------------------------------------------------------------
+# 跨策略版本切换
+# ---------------------------------------------------------------------------
+
+
+def test_cross_strategy_version_switch(client, u1, u2):
+    sid1 = create_strategy(client, u1, "stock")
+    vid1 = create_version(client, u1, sid1)
+    sid2 = create_strategy(client, u1, "stock", code=STOCK_CODE + "    pass\n")
+    vid2 = create_version(client, u1, sid2)
+    r = create_account(client, u1, sid1, vid1)
+    assert r.status_code == 200, r.text
+    acct = r.json()["data"]["id"]
+
+    # 期货策略（市场能力不兼容）拒绝
+    sid_fut = create_strategy(client, u1, "futures")
+    vid_fut = create_version(client, u1, sid_fut)
+    r = client.patch(f"{P}/simulation-accounts/{acct}", json={"version_id": vid_fut}, headers=u1)
+    assert r.status_code == 400
+    # ETF 策略拒绝
+    sid_etf = create_strategy(client, u1, "stock", reference_market="etf")
+    vid_etf = create_version(client, u1, sid_etf)
+    r = client.patch(f"{P}/simulation-accounts/{acct}", json={"version_id": vid_etf}, headers=u1)
+    assert r.status_code == 400
+    # running 拒绝
+    client.post(f"{P}/simulation-accounts/{acct}/start", headers=u1)
+    r = client.patch(f"{P}/simulation-accounts/{acct}", json={"version_id": vid2}, headers=u1)
+    assert r.status_code == 409
+    client.post(f"{P}/simulation-accounts/{acct}/stop", headers=u1)
+
+    # 跨策略切换成功：账户 strategy/market 更新，审计含新旧策略与版本及归属校验
+    r = client.patch(f"{P}/simulation-accounts/{acct}", json={"version_id": vid2}, headers=u1)
+    assert r.status_code == 200, r.text
+    detail = client.get(f"{P}/simulation-accounts/{acct}", headers=u1).json()["data"]
+    assert detail["strategy_id"] == sid2 and detail["version_id"] == vid2
+    assert detail["market"] == "stock"
+    entry = detail["audit"][-1]
+    assert entry["action"] == "version_switch"
+    assert entry["old_strategy_id"] == sid1 and entry["old_version_id"] == vid1
+    assert entry["new_strategy_id"] == sid2 and entry["new_version_id"] == vid2
+    assert entry.get("at")
+    # 全局审计账同样记录
+    from app.core.audit import query_audit
+
+    session = get_session()
+    try:
+        logs = query_audit(session, 1, "simulation", limit=50)
+        assert any(
+            l.detail.get("old_strategy_id") == sid1 and l.detail.get("new_strategy_id") == sid2
+            for l in logs
+        )
+    finally:
+        session.close()
+
+    # 切换到他人策略下的版本：404（归属校验）
+    sid_other = create_strategy(client, u2, "stock")
+    vid_other = create_version(client, u2, sid_other)
+    r = client.patch(f"{P}/simulation-accounts/{acct}", json={"version_id": vid_other}, headers=u1)
+    assert r.status_code == 404
+    # 切换后 start 使用新策略版本
+    r = client.post(f"{P}/simulation-accounts/{acct}/start", headers=u1)
+    assert r.status_code == 200
+    assert r.json()["data"]["status"] == "running"

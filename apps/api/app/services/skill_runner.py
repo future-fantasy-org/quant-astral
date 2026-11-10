@@ -130,6 +130,8 @@ def run_skill(
 
     timed_out = False
     try:
+        from app.engine.sandbox_limits import SKILL_CPU_SECONDS, make_preexec_fn
+
         proc = subprocess.run(
             [sys.executable, "main.py"],
             cwd=workdir,
@@ -137,6 +139,7 @@ def run_skill(
             capture_output=True,
             text=True,
             timeout=TIMEOUT_SECONDS,
+            preexec_fn=make_preexec_fn(SKILL_CPU_SECONDS),
         )
         returncode, stdout_raw, stderr_raw = proc.returncode, proc.stdout or "", proc.stderr or ""
     except subprocess.TimeoutExpired as exc:

@@ -171,6 +171,34 @@ def test_factor_analysis_flow(client, u1):
     assert detail["params"] == client.get(f"{P}/factor/runs/{fid}", headers=u1).json()["data"]["items"][0]["params"]
 
 
+def test_factor_thread_mode_runs_in_subprocess(client, u1):
+    """生产 thread 模式：因子分析用户代码经 factor_runner 子进程隔离执行。"""
+    from unittest import mock
+
+    import app.engine.factor_analysis as fa
+
+    fid = create_asset(client, u1, kind="factor", code=FACTOR_CODE)
+    runs_service.execution_mode = "thread"
+    try:
+        # 进程内执行路径不可被触达（用户代码不得在 API 进程内 import）
+        with mock.patch.object(fa, "execute_factor_safe", side_effect=AssertionError("must not run inline")):
+            r = client.post(f"{P}/factor/run-analysis/{fid}", json={},
+                            headers={**u1, "Idempotency-Key": "fthread"})
+        assert r.status_code == 201, r.text
+        run_id = r.json()["data"]["id"]
+        deadline = time.time() + 60
+        detail = None
+        while time.time() < deadline:
+            detail = client.get(f"{P}/factor-runs/{run_id}", headers=u1).json()["data"]
+            if detail["status"] in ("succeeded", "failed", "cancelled"):
+                break
+            time.sleep(0.2)
+        assert detail["status"] == "succeeded", detail.get("error")
+        assert detail["factor_data"]["ic_mean"] is not None
+    finally:
+        runs_service.execution_mode = "inline"
+
+
 # ---------------------------------------------------------------------------
 # 状态机与导出
 # ---------------------------------------------------------------------------
