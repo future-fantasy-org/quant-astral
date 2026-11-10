@@ -191,14 +191,14 @@ export function FactorResultPage() {
 
       {run && succeeded && (
         <>
-          <section data-testid="metrics" style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+          <section data-testid="metrics" className="stat-grid">
             <MetricCard label="IC均值" value={run.factor_data?.ic_mean ?? null} />
             <MetricCard label="RankIC" value={run.factor_data?.rank_ic_mean ?? null} />
             <MetricCard label="ICIR" value={run.factor_data?.icir ?? null} />
             <MetricCard label="RankICIR" value={run.factor_data?.rank_icir ?? null} />
             <MetricCard label="IC标准差" value={run.factor_data?.ic_std ?? null} />
           </section>
-          <div style={{ color: "#666" }}>
+          <div className="muted">
             口径：{run.factor_data?.units?.ic_mean ?? "—"}
           </div>
 

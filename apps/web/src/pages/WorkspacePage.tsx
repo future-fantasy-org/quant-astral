@@ -264,7 +264,7 @@ export function WorkspacePage() {
         </button>
         <ul>
           {conversations.map((c) => (
-            <li key={c.id} style={{ fontWeight: c.pinned ? 700 : 400 }}>
+            <li key={c.id} className={c.pinned ? "is-pinned" : ""}>
               <button data-testid={`conv-${c.id}`} onClick={() => navigate(`/conversations/${c.id}`)}>
                 {c.pinned ? "📌 " : ""}
                 {c.title}
@@ -324,7 +324,7 @@ export function WorkspacePage() {
               {projection.runStatus === "running" || activeRun ? (
                 <span className="spinner" data-testid="activity-spinner" role="status" aria-label="执行中" />
               ) : null}
-              {projection.error && <span style={{ color: "red" }}>{projection.error}</span>}
+              {projection.error && <span className="error-text">{projection.error}</span>}
             </div>
           )}
         </div>
@@ -420,7 +420,7 @@ export function MessageParts({
             <div key={p.id} className="approval-card" data-testid={`approval-${String(data.approval_id)}`}>
               <div>
                 待审批：{String(data.name ?? "")}（{String(data.market ?? "")}）
-                {validation.ok === false && <span style={{ color: "red" }}> 校验未通过</span>}
+                {validation.ok === false && <span className="error-text"> 校验未通过</span>}
               </div>
               {typeof data.kind === "string" && data.kind !== "strategy_create" && (
                 <div>动作类型：{String(data.kind)}</div>

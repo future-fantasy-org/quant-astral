@@ -74,12 +74,12 @@ export function StrategyLibraryPage({ kind }: { kind: "strategy" | "factor" }) {
   return (
     <div data-testid="library-page">
       <h2>{kind === "strategy" ? "策略库" : "因子库"}</h2>
-      <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 12 }}>
+      <div className="toolbar">
         {FILTERS.map((f) => (
           <button
             key={f.value}
             data-testid={`filter-${f.value || "all"}`}
-            style={{ fontWeight: marketFilter === f.value ? "bold" : "normal" }}
+            className={marketFilter === f.value ? "is-active" : ""}
             onClick={() => applyFilter(f.value)}
           >
             {f.label}
@@ -100,7 +100,7 @@ export function StrategyLibraryPage({ kind }: { kind: "strategy" | "factor" }) {
       </div>
 
       {creating && (
-        <div data-testid="create-modal" style={{ border: "1px solid #ccc", padding: 12 }}>
+        <div data-testid="create-modal" className="ds-card">
           <h3>新建{kind === "strategy" ? "策略" : "因子"}</h3>
           <div>
             <input
@@ -140,7 +140,7 @@ export function StrategyLibraryPage({ kind }: { kind: "strategy" | "factor" }) {
           <div
             key={a.id}
             data-testid={`asset-card-${a.id}`}
-            style={{ border: "1px solid #ddd", padding: 8, margin: "8px 0" }}
+            className="list-item"
             onClick={() => navigate(`/${kind}s/${a.id}`)}
           >
             <strong>{a.name}</strong>
@@ -149,7 +149,7 @@ export function StrategyLibraryPage({ kind }: { kind: "strategy" | "factor" }) {
               · {a.market}
               {a.reference_market ? `/${a.reference_market}` : ""} · rev {a.revision}
             </span>
-            {a.description && <div style={{ color: "#666" }}>{a.description}</div>}
+            {a.description && <div className="muted">{a.description}</div>}
           </div>
         ))}
         {page && page.items.length === 0 && <div>暂无资产</div>}

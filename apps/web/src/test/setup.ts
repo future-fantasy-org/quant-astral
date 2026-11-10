@@ -26,6 +26,18 @@ export function __setSystemDark(v: boolean) {
   systemDark = v;
 }
 
+// 登录态全局 stub：默认所有既有页面测试处于登录态（dev token）。
+// 登录/登出流程测试用 localStorage.removeItem(TOKEN_KEY) 精确退出登录。
+const nativeClear = Storage.prototype.clear;
+Storage.prototype.clear = function (this: Storage) {
+  nativeClear.call(this);
+  this.setItem("qa_token", "dev");
+};
+
+beforeEach(() => {
+  localStorage.setItem("qa_token", "dev");
+});
+
 afterEach(() => {
   document.documentElement.dataset.theme = "";
   document.documentElement.style.fontSize = "";

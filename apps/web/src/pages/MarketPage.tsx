@@ -273,7 +273,7 @@ export function MarketPage() {
           <button
             key={t.key}
             data-testid={`tab-${t.key}`}
-            style={{ fontWeight: tab === t.key ? 700 : 400 }}
+            className={tab === t.key ? "is-active" : ""}
             onClick={() => setTab(t.key)}
           >
             {t.label}
@@ -287,8 +287,8 @@ export function MarketPage() {
         />
       </div>
 
-      <div className="market-body" style={{ display: "flex", gap: 16 }}>
-        <ul data-testid="instrument-list" style={{ maxHeight: 420, overflowY: "auto" }}>
+      <div className="market-body">
+        <ul data-testid="instrument-list" >
           {filtered.map((i) => (
             <li key={i.symbol}>
               <button data-testid={`inst-${i.symbol}`} onClick={() => selectSymbol(i.symbol)}>
@@ -298,7 +298,7 @@ export function MarketPage() {
           ))}
         </ul>
 
-        <section style={{ flex: 1 }}>
+        <section>
           <div className="chart-controls">
             <select data-testid="mode-select" value={mode} onChange={(e) => setMode(e.target.value as "kline" | "intraday")}>
               <option value="kline">K线</option>
@@ -339,14 +339,14 @@ export function MarketPage() {
             data-testid="kline-chart"
             width={W}
             height={H}
-            style={{ border: "1px solid #ccc", touchAction: "none" }}
+            className="chart-canvas"
             onClick={onChartClick}
           >
             {intradayMode ? (
               <polyline
                 data-testid="intraday-line"
                 fill="none"
-                stroke="#1d6fd8"
+                stroke="var(--chart-line)"
                 points={bars
                   .map((b) => {
                     const { x, y } = px({ ts: b.ts, price: b.close });
@@ -362,7 +362,7 @@ export function MarketPage() {
                 const yHigh = px({ ts: b.ts, price: b.high }).y;
                 const yLow = px({ ts: b.ts, price: b.low }).y;
                 const up = b.close >= b.open;
-                const color = up ? "#d03a3a" : "#1a9c48";
+                const color = up ? "var(--chart-up)" : "var(--chart-down)";
                 const bodyTop = Math.min(yOpen, yClose);
                 return (
                   <g key={b.ts} data-testid={`candle-${b.ts}`} data-ts={b.ts} stroke={color} fill={up ? color : "none"}>
@@ -374,7 +374,7 @@ export function MarketPage() {
                       const yPrev = px({ ts: tsList[i - 1], price: line[i - 1] as number }).y;
                       const yCur = px({ ts: b.ts, price: v }).y;
                       return (
-                        <line key={li} x1={px({ ts: tsList[i - 1], price: line[i - 1] as number }).x} y1={yPrev} x2={x} y2={yCur} stroke={["#e2a400", "#7b5bd6", "#39a0ed"][li % 3]} fill="none" />
+                        <line key={li} x1={px({ ts: tsList[i - 1], price: line[i - 1] as number }).x} y1={yPrev} x2={x} y2={yCur} stroke={["var(--viz-series-amber)", "var(--viz-series-violet)", "var(--viz-series-sky)"][li % 3]} fill="none" />
                       );
                     })}
                   </g>
@@ -404,7 +404,7 @@ export function MarketPage() {
                 <polyline
                   key={li}
                   fill="none"
-                  stroke={["#e2a400", "#7b5bd6", "#39a0ed"][li % 3]}
+                  stroke={["var(--viz-series-amber)", "var(--viz-series-violet)", "var(--viz-series-sky)"][li % 3]}
                   points={chartBars
                     .map((_b, i) => {
                       const v = line[i];
@@ -426,7 +426,7 @@ export function MarketPage() {
               <button
                 key={t.tool}
                 data-testid={`tool-${t.tool}`}
-                style={{ fontWeight: activeTool === t.tool ? 700 : 400 }}
+                className={activeTool === t.tool ? "is-active" : ""}
                 onClick={() => {
                   setActiveTool(t.tool);
                   pendingRef.current = null;
@@ -542,7 +542,7 @@ function DrawingShape({
         y1={y}
         x2={width}
         y2={y}
-        stroke="#c2791c"
+        stroke="var(--viz-series-amber)"
       />
     );
   }
@@ -557,7 +557,7 @@ function DrawingShape({
         y1={0}
         x2={x}
         y2={height}
-        stroke="#c2791c"
+        stroke="var(--viz-series-amber)"
       />
     );
   }
@@ -569,7 +569,7 @@ function DrawingShape({
         data-price={drawing.points[0]?.price}
         x={pts[0]?.x}
         y={pts[0]?.y}
-        fill="#333"
+        fill="var(--chart-tick)"
       >
         {drawing.text}
       </text>
@@ -593,13 +593,13 @@ function DrawingShape({
       <g data-testid="drawing" data-ts={drawing.points[0]?.ts} data-price={drawing.points[1]?.price}>
         {ratios.map((r) => {
           const y = a.y + (b.y - a.y) * r;
-          return <line key={r} x1={Math.min(a.x, b.x)} y1={y} x2={width} y2={y} stroke="#d03a3a" strokeDasharray="4 2" />;
+          return <line key={r} x1={Math.min(a.x, b.x)} y1={y} x2={width} y2={y} stroke="var(--chart-up)" strokeDasharray="4 2" />;
         })}
       </g>
     );
   }
   // segment
   return (
-    <polyline data-testid="drawing" data-ts={drawing.points[0]?.ts} data-price={drawing.points[0]?.price} points={pts.map((p) => `${p.x},${p.y}`).join(" ")} fill="none" stroke="#1d6fd8" />
+    <polyline data-testid="drawing" data-ts={drawing.points[0]?.ts} data-price={drawing.points[0]?.price} points={pts.map((p) => `${p.x},${p.y}`).join(" ")} fill="none" stroke="var(--chart-line)" />
   );
 }

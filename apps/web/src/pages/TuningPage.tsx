@@ -139,7 +139,7 @@ export function TuningPage() {
               <tr
                 key={s.strategy_id}
                 data-testid={`tuning-strategy-${s.strategy_id}`}
-                style={{ cursor: "pointer" }}
+                className="clickable"
                 onClick={() => void openStrategy(s)}
               >
                 <td>{s.strategy_name}</td>
@@ -161,7 +161,7 @@ export function TuningPage() {
               <li
                 key={t.id}
                 data-testid={`tuning-task-${t.id}`}
-                style={{ cursor: "pointer" }}
+                className="clickable"
                 onClick={() => void openTask(t)}
               >
                 <span>
@@ -199,7 +199,7 @@ export function TuningPage() {
           </div>
 
           {(detail.warnings ?? []).length > 0 && (
-            <div data-testid="tuning-warnings" role="alert" style={{ color: "darkorange" }}>
+            <div data-testid="tuning-warnings" role="alert" className="warning-text">
               {detail.warnings.map((w, i) => (
                 <div key={i}>{w}</div>
               ))}

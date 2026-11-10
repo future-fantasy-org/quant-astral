@@ -1,0 +1,134 @@
+/* ═══════════════════════════════════════════════════════════════
+   dark-theme-tokens.css — TraeWork tokens 的暗色覆盖集
+   作用域：html[data-theme="dark"]（state/prefs.ts 写入）。
+   保持 --bg-*/--text-*/--icon-*/--border-*/--status-* 命名，
+   仅覆盖表面/文本/边框语义值；brand/status 色相保留。
+   注意：TraeWork 库本体为 Light-mode（@light-only），本文件
+   属于本应用的迁移范围扩展，不回写库文件。
+   ═══════════════════════════════════════════════════════════════ */
+
+html[data-theme="dark"] {
+  /* surface */
+  --bg-base-default: #1C1C1E;
+  --bg-base-secondary: #121214;
+  --bg-base-tertiary: #2A2A2E;
+  --bg-overlay-l1: rgba(255, 255, 255, 0.06);
+  --bg-overlay-l2: rgba(255, 255, 255, 0.10);
+  --bg-overlay-l3: rgba(255, 255, 255, 0.14);
+  --bg-overlay-l4: rgba(255, 255, 255, 0.18);
+  --bg-white: #1C1C1E;
+  --bg-menu: #232326;
+  --bg-tooltip: #2A2A2E;
+  --bg-invert: #F5F5F5;
+  --bg-invert-hover: #E5E5E5;
+  --bg-invert-active: #D4D4D4;
+  --bg-invert-disabled: rgba(255, 255, 255, 0.18);
+
+  /* brand */
+  --bg-brand: #6A6FFF;
+  --bg-brand-hover: #8894FF;
+  --bg-brand-active: #4B3FE3;
+  --bg-brand-disabled: rgba(106, 111, 255, 0.28);
+  --bg-brand-popup: rgba(106, 111, 255, 0.24);
+
+  /* text */
+  --text-default: #F5F5F5;
+  --text-default-hover: #FFFFFF;
+  --text-default-active: #FFFFFF;
+  --text-secondary: #D4D4D4;
+  --text-secondary-hover: #F5F5F5;
+  --text-secondary-active: #F5F5F5;
+  --text-tertiary: #A1A1A1;
+  --text-disabled: #6B6B70;
+  --text-onbrand: #FFFFFF;
+  --text-onaccent: #FFFFFF;
+  --text-white: #17181A; /* invert 按钮/主按钮上的深色文字 */
+  --text-brand: #AAB7FF;
+  --text-brand-hover: #CFD8FF;
+
+  /* icon */
+  --icon-default: #E5E5E5;
+  --icon-default-hover: #FFFFFF;
+  --icon-secondary: #C7C7CC;
+  --icon-secondary-hover: #E5E5E5;
+  --icon-tertiary: #A1A1A1;
+  --icon-disabled: #6B6B70;
+  --icon-brand: #AAB7FF;
+  --icon-brand-hover: #CFD8FF;
+
+  /* border */
+  --border-neutral-l1: rgba(255, 255, 255, 0.12);
+  --border-neutral-l2: rgba(255, 255, 255, 0.18);
+  --border-neutral-l3: rgba(255, 255, 255, 0.32);
+  --border-contrast: #F5F5F5;
+  --border-brand: #6A6FFF;
+
+  /* code */
+  --code-text: #F5F5F5;
+  --code-doc: #8393A3;
+  --code-link: #6AA1FF;
+  --code-number: #F06AB0;
+  --code-action: #B79BFF;
+  --code-instruction: #C88AFF;
+  --code-function: #FF7A6B;
+  --code-constant: #7FA8FF;
+  --code-parameter: #8FD65A;
+  --code-attribute: #E6B84D;
+  --code-tag: #F06884;
+
+  /* status surface（色相保留，表面换深色基底） */
+  --status-primary-surface-l1: rgba(88, 131, 255, 0.16);
+  --status-primary-surface-l2: rgba(88, 131, 255, 0.24);
+  --status-primary-surface-l3: rgba(88, 131, 255, 0.40);
+  --status-success-default: #2FBF8C;
+  --status-success-surface-l1: rgba(64, 200, 150, 0.14);
+  --status-success-surface-l2: rgba(64, 200, 150, 0.22);
+  --status-success-surface-l3: rgba(64, 200, 150, 0.38);
+  --status-alert-default: #FFB224;
+  --status-alert-surface-l1: rgba(255, 178, 36, 0.14);
+  --status-alert-surface-l2: rgba(255, 178, 36, 0.22);
+  --status-alert-surface-l3: rgba(255, 178, 36, 0.38);
+  --status-warning-default: #FF9432;
+  --status-warning-surface-l1: rgba(255, 148, 50, 0.14);
+  --status-warning-surface-l2: rgba(255, 148, 50, 0.22);
+  --status-warning-surface-l3: rgba(255, 148, 50, 0.38);
+  --status-error-default: #F25B4E;
+  --status-error-surface-l1: rgba(242, 91, 78, 0.14);
+  --status-error-surface-l2: rgba(242, 91, 78, 0.22);
+  --status-error-surface-l3: rgba(242, 91, 78, 0.38);
+
+  /* 兼容别名随语义联动 */
+  --color-background: var(--bg-base-default);
+  --color-surface: var(--bg-base-secondary);
+  --color-surface-variant: var(--bg-base-tertiary);
+  --color-card: var(--bg-base-secondary);
+  --color-tooltip: var(--bg-tooltip);
+  --color-menu: var(--bg-menu);
+  --color-foreground: var(--text-default);
+  --color-foreground-hover: var(--text-default-hover);
+  --color-on-surface: var(--text-default);
+  --color-on-surface-variant: var(--text-secondary);
+  --color-muted-foreground: var(--text-secondary);
+  --color-border: var(--border-neutral-l1);
+  --color-border-strong: var(--border-neutral-l2);
+  --color-border-stronger: var(--border-neutral-l3);
+  --color-outline: var(--border-neutral-l1);
+  --color-primary: var(--bg-brand);
+  --color-primary-hover: var(--bg-brand-hover);
+  --color-primary-soft: var(--bg-brand-popup);
+  --color-accent: var(--bg-brand);
+  --site-canvas: var(--bg-base-default);
+  --bg-layout-1: var(--bg-base-secondary);
+  --border-1: var(--border-neutral-l1);
+  --viz-ui-bg-chart: var(--bg-base-default);
+  --viz-ui-bg-tooltip: var(--bg-tooltip);
+  --viz-ui-chart-title: var(--text-default);
+  --viz-ui-chart-subtitle: var(--text-secondary);
+  --viz-ui-chart-axis: var(--border-neutral-l2);
+  --viz-ui-chart-tick: var(--text-secondary);
+
+  /* special */
+  --special-white: #1C1C1E;
+  --special-black: #F5F5F5;
+  --special-bgtabsoverlay: rgba(0, 0, 0, 0.24);
+}

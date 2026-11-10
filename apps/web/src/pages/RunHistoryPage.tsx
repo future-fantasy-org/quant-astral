@@ -94,7 +94,7 @@ export function RunHistoryPage() {
             <tr
               key={a.id}
               data-testid={`asset-row-${a.id}`}
-              style={{ cursor: "pointer" }}
+              className="clickable"
               onClick={() => {
                 setSelected(a);
                 setRunOffset(0);

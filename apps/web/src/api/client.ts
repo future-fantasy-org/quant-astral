@@ -34,6 +34,20 @@ export function getAuthHeaders(): Record<string, string> {
   return { Authorization: `Bearer ${token}` };
 }
 
+/** 401 处理：非登录页上的登录态请求失效 → 清 token 跳登录（登录/注册接口与 dev token 豁免）。 */
+function handleUnauthorized(path: string): boolean {
+  const token = localStorage.getItem("qa_token");
+  if (!token || token === "dev") return false;
+  if (path.includes("/auth/login") || path.includes("/auth/register")) return false;
+  if (window.location.pathname.startsWith("/login")) return false;
+  localStorage.removeItem("qa_token");
+  const redirect = encodeURIComponent(
+    window.location.pathname + window.location.search
+  );
+  window.location.assign(`/login?redirect=${redirect}`);
+  return true;
+}
+
 /** 内部共享实现：发起请求并解包业务信封；unwrap=false 时返回原始 Response（下载用）。 */
 async function request<T>(
   path: string,
@@ -48,8 +62,19 @@ async function request<T>(
       ...(init.headers ?? {}),
     },
   });
-  if (!unwrap) return res as unknown as T;
+  if (!unwrap) {
+    if (res.status === 401) handleUnauthorized(path);
+    return res as unknown as T;
+  }
   const body = (await res.json()) as Envelope<T>;
+  if (res.status === 401 && handleUnauthorized(path)) {
+    throw new ApiClientError(
+      String(body.code),
+      body.message,
+      body.trace_id,
+      res.status
+    );
+  }
   if (res.ok && (body.code === 0 || body.code === "0")) return body.data;
   throw new ApiClientError(
     String(body.code),
@@ -101,6 +126,8 @@ export function exportUrl(path: string): string {
 /** 鉴权下载共享实现：拉取二进制并触发浏览器保存。 */
 async function download(path: string, filename: string): Promise<void> {
   const res = await fetch(path, { headers: getAuthHeaders() });
+  if (res.status === 401 && handleUnauthorized(path))
+    throw new ApiClientError("unauthenticated", "登录已失效", "", 401);
   if (!res.ok) throw new ApiClientError("download_failed", `下载失败 (${res.status})`, "", res.status);
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);

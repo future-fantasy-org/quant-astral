@@ -533,7 +533,7 @@ export function SimulationDetailPage() {
                 {minuteCurve.length > 1 && (
                   <polyline
                     fill="none"
-                    stroke="#4a7"
+                    stroke="var(--chart-line)"
                     points={minuteCurve
                       .map((p, i) => `${(i / (minuteCurve.length - 1)) * 580 + 10},${110 - (p.equity / Math.max(...minuteCurve.map((q) => q.equity))) * 90}`)
                       .join(" ")}

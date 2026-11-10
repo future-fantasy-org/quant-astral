@@ -217,7 +217,7 @@ export function AssetDetailPage() {
     <div data-testid="asset-detail">
       <h2>{assetKind === "strategy" ? "策略详情" : "因子详情"}</h2>
       {conflict && (
-        <div data-testid="conflict-banner" role="alert" style={{ color: "red" }}>
+        <div data-testid="conflict-banner" role="alert" className="error-text">
           保存冲突：修订号过期，资产已被他人修改，请刷新后重试。
         </div>
       )}
@@ -266,10 +266,10 @@ export function AssetDetailPage() {
         value={code}
         rows={12}
         spellCheck={false}
-        style={{ fontFamily: "monospace", width: "100%" }}
+        className="mono-block"
         onChange={(e) => setCode(e.target.value)}
       />
-      <div style={{ display: "flex", gap: 8 }}>
+      <div className="form-row">
         <button data-testid="validate-btn" onClick={() => void validate()}>
           校验代码
         </button>
@@ -327,7 +327,7 @@ export function AssetDetailPage() {
 
       {validation && validation.ok && <div data-testid="validation-ok">校验通过</div>}
       {validation && !validation.ok && (
-        <div data-testid="validation-errors" style={{ color: "red" }}>
+        <div data-testid="validation-errors" className="error-text">
           {validation.errors.map((e, i) => (
             <div key={i}>
               [{e.category}] 行 {e.line}: {e.message}

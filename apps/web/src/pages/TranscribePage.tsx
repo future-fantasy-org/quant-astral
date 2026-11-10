@@ -48,7 +48,7 @@ export function TranscribePage() {
         data-testid="source-code-input"
         rows={14}
         spellCheck={false}
-        style={{ fontFamily: "monospace", width: "100%" }}
+        className="mono-block"
         placeholder="粘贴外部策略源码"
         value={sourceCode}
         onChange={(e) => setSourceCode(e.target.value)}

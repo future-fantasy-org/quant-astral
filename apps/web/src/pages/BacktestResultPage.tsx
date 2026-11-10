@@ -110,7 +110,7 @@ export function BacktestResultPage() {
 
       {run && succeeded && (
         <>
-          <section data-testid="metrics" style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
+          <section data-testid="metrics" className="stat-grid">
             <MetricCard label="总收益" value={run.metrics?.total_return} />
             <MetricCard label="年化收益" value={run.metrics?.annual_return} />
             <MetricCard label="最大回撤" value={run.metrics?.max_drawdown_rate} />
@@ -160,14 +160,14 @@ export function BacktestResultPage() {
           <TradesTable trades={run.trades} />
 
           <h3>日志</h3>
-          <pre data-testid="run-log" style={{ maxHeight: 200, overflow: "auto" }}>
+          <pre data-testid="run-log" className="mono-block">
             {run.log}
           </pre>
 
           <h3>参数快照</h3>
           <pre data-testid="params-snapshot">{JSON.stringify(run.parameters, null, 2)}</pre>
 
-          <div style={{ display: "flex", gap: 8 }}>
+          <div className="form-row">
             <a
               data-testid="export-csv"
               href={exportUrl(`/strategy-runs/${run.id}/trades/export.csv`)}
@@ -188,7 +188,7 @@ export function BacktestResultPage() {
             >
               导出 PDF 报告
             </a>
-            <span style={{ color: "#666" }}>
+            <span className="muted">
               PDF 为摘要占位报告，可能不含全部交易/日志；完整明细请用 CSV。
             </span>
           </div>
