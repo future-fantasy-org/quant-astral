@@ -128,3 +128,140 @@ def instrument_name(symbol: str) -> str:
     if symbol in BENCHMARK_SYMBOLS:
         return "上证指数"
     return symbol
+
+
+# ---------------------------------------------------------------------------
+# 07 行情扩展：多周期合成与固定休市缺口
+# ---------------------------------------------------------------------------
+
+# 固定休市日缺口（交易日历内的缺失日，用于缺口语义测试；不伪造成交量）
+GAP_DAYS = {"20240315", "20240617"}
+
+_INTRADAY_MINUTES = 240  # 每日 4 小时（9:30-11:30, 13:00-15:00）
+
+
+def daily_bars(market: str, symbol: str, start: str = "20230101", end: str = "20251231") -> list[dict[str, Any]]:
+    """含缺口的日 K（升序）；GAP_DAYS 内不生成 bar。"""
+    return [b for b in get_klines(market, symbol, "1d", start, end) if b["ts"] not in GAP_DAYS]
+
+
+def _intraday_for_day(market: str, symbol: str, day_bar: dict[str, Any]) -> list[dict[str, Any]]:
+    """由日 K 确定性合成 1m bar（240 根），首尾贴齐日 open/close。"""
+    sym = _resolve_symbol(symbol)
+    state = _seed(f"{market}:{sym}:{day_bar['ts']}:1m")
+    o, h, l, c = day_bar["open"], day_bar["high"], day_bar["low"], day_bar["close"]
+    n = _INTRADAY_MINUTES
+    # 路径：线性插值 + 确定性扰动，收敛到 close
+    bars: list[dict[str, Any]] = []
+    base_hhmm = []
+    for i in range(120):  # 09:30-11:29
+        base_hhmm.append(f"09{(30 + i) // 60:02d}{(30 + i) % 60:02d}" if 30 + i < 60 else f"10{(i - 30):02d}")
+    for i in range(120):  # 13:00-14:59
+        base_hhmm.append(f"13{i // 60:02d}{i % 60:02d}" if i < 60 else f"14{(i - 60):02d}")
+    prev_close = o
+    for i in range(n):
+        r1, state = _rand(state)
+        r2, state = _rand(state)
+        w = (i + 1) / n
+        trend = o + (c - o) * w
+        close = max(0.1, trend * (1 + (r1 - 0.5) * 0.002))
+        open_ = prev_close
+        high = max(open_, close) * (1 + r2 * 0.001)
+        low = min(open_, close) * (1 - r2 * 0.001)
+        vol = max(1, int(day_bar["volume"] / n * (0.5 + r1)))
+        ts = f"{day_bar['ts']}{base_hhmm[i]}"
+        bar = {
+            "ts": ts,
+            "open": round(open_, 3),
+            "high": max(high, close, open_, low),
+            "low": min(low, open_, close),
+            "close": round(close, 3),
+            "volume": vol,
+            "amount": round(vol * close, 2),
+        }
+        bar["high"] = round(max(bar["high"], o, c, day_bar["high"] * 0.999), 3)
+        bar["low"] = round(min(bar["low"], o, c), 3)
+        bars.append(bar)
+        prev_close = close
+    # 末根强制贴齐日收盘，首根贴齐日开盘
+    bars[0]["open"] = o
+    bars[-1]["close"] = c
+    return bars
+
+
+def _aggregate(bars: list[dict[str, Any]], key_of) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    cur_key, bucket = None, []
+    for b in bars:
+        k = key_of(b["ts"])
+        if k != cur_key and bucket:
+            out.append(_merge_bucket(cur_key, bucket))
+            bucket = []
+        cur_key = k
+        bucket.append(b)
+    if bucket:
+        out.append(_merge_bucket(cur_key, bucket))
+    return out
+
+
+def _merge_bucket(key: str, bucket: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "ts": key,
+        "open": bucket[0]["open"],
+        "high": max(b["high"] for b in bucket),
+        "low": min(b["low"] for b in bucket),
+        "close": bucket[-1]["close"],
+        "volume": sum(b["volume"] for b in bucket),
+        "amount": round(sum(b["amount"] for b in bucket), 2),
+    }
+
+
+VALID_PERIODS = ("1m", "5m", "15m", "60m", "1d", "1w", "1M")
+
+
+def get_klines_period(market: str, symbol: str, period: str) -> list[dict[str, Any]]:
+    """全周期 K 线（升序）。日内周期由 1m 确定性合成并聚合；周/月由日 K 聚合。"""
+    if period not in VALID_PERIODS:
+        raise ValueError(f"不支持的周期 {period}")
+    if period == "1d":
+        return daily_bars(market, symbol)
+    day = daily_bars(market, symbol)
+    if period == "1w":
+        return _aggregate(day, _week_key)
+    if period == "1M":
+        return _aggregate(day, lambda ts: ts[:6])
+    minute = []
+    for d in day:
+        minute.extend(_intraday_for_day(market, symbol, d))
+    if period == "1m":
+        return minute
+    size = {"5m": 5, "15m": 15, "60m": 60}[period]
+    return _aggregate(minute, lambda ts: f"{ts[:8]}{_bucket_hhmm(ts[8:], size)}")
+
+
+def _bucket_hhmm(hhmm: str, size: int) -> str:
+    minutes = int(hhmm[:2]) * 60 + int(hhmm[2:])
+    day_start_am, day_start_pm = 9 * 60 + 30, 13 * 60
+    if minutes < 11 * 60 + 30:
+        idx = (minutes - day_start_am) // size
+        base = day_start_am + idx * size
+    else:
+        idx = (minutes - day_start_pm) // size
+        base = day_start_pm + idx * size
+    return f"{base // 60:02d}{base % 60:02d}"
+
+
+def _week_key(ts: str) -> str:
+    d = dt.datetime.strptime(ts, "%Y%m%d").date()
+    iso = d.isocalendar()
+    return f"{iso[0]}W{iso[1]:02d}"
+
+
+def prev_trading_bar(bars: list[dict[str, Any]], ts: str) -> dict[str, Any] | None:
+    """升序序列中小于 ts 的最后一根。"""
+    prev = None
+    for b in bars:
+        if b["ts"] >= ts:
+            break
+        prev = b
+    return prev

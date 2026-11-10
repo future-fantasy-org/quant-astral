@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { apiFetch, apiPage, getAuthHeaders, API_PREFIX_EXPORT } from "../api/client";
+import { apiDownload, apiFetch, apiPage, getAuthHeaders, API_PREFIX_EXPORT } from "../api/client";
 import {
   applyEvent,
   emptyProjection,
@@ -30,6 +30,12 @@ export interface MessageSnapshot {
   messages: ChatMessage[];
   active_run: { id: string; status: string; events_url: string } | null;
   has_more: boolean;
+}
+
+export interface QuantSkill {
+  id: string;
+  name: string;
+  description: string;
 }
 
 interface SubmitResult {
@@ -63,6 +69,9 @@ export function WorkspacePage() {
   const [effort, setEffort] = useState("medium");
   const [approvalMode, setApprovalMode] = useState("manual");
   const [status, setStatus] = useState("");
+  const [selectedSkills, setSelectedSkills] = useState<QuantSkill[]>([]);
+  const [skillPanel, setSkillPanel] = useState<{ open: boolean; query: string }>({ open: false, query: "" });
+  const [skillResults, setSkillResults] = useState<QuantSkill[]>([]);
   const esRef = useRef<EventSource | null>(null);
   const projRef = useRef<ProjectionState>(emptyProjection);
   projRef.current = projection;
@@ -127,7 +136,7 @@ export function WorkspacePage() {
         /* 忽略无法解析的帧 */
       }
     };
-    for (const t of ["part_created", "part_appended", "part_updated", "run_terminal", "approval_created", "artifact_created", "run_created"]) {
+    for (const t of ["part_created", "part_appended", "part_updated", "run_terminal", "approval_created", "artifact_created", "run_created", "skill_run_created", "skill_run_terminal"]) {
       es.addEventListener(t, handler as EventListener);
     }
     return () => {
@@ -136,9 +145,39 @@ export function WorkspacePage() {
     };
   }, [activeRun, conversationId, loadMessages, loadConversations]);
 
+  // `/` 触发技能检索浮层：输入以 / 结尾（或 / 后跟随检索词）时打开
+  useEffect(() => {
+    const m = /(?:^|\s)\/([^\s]*)$/.exec(input);
+    if (m) {
+      setSkillPanel({ open: true, query: m[1] });
+    } else if (skillPanel.open) {
+      setSkillPanel({ open: false, query: "" });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [input]);
+
+  useEffect(() => {
+    if (!skillPanel.open) return;
+    const ctrl = new AbortController();
+    apiPage<QuantSkill>("/quant-skills", { q: skillPanel.query || undefined, offset: 0, limit: 10 })
+      .then((p) => setSkillResults(p.items))
+      .catch(() => setSkillResults([]));
+    void ctrl;
+  }, [skillPanel.open, skillPanel.query]);
+
+  const pickSkill = (sk: QuantSkill) => {
+    setSelectedSkills((prev) => (prev.some((x) => x.id === sk.id) ? prev : [...prev, sk]));
+    setInput((v) => v.replace(/(?:^|\s)\/[^\s]*$/, "").trimEnd());
+    setSkillPanel({ open: false, query: "" });
+  };
+
+  const removeSkill = (id: string) => {
+    setSelectedSkills((prev) => prev.filter((x) => x.id !== id));
+  };
+
   const submit = async () => {
     const text = input.trim();
-    if (!text) return;
+    if (!text && selectedSkills.length === 0) return;
     setInput("");
     setStatus("");
     try {
@@ -150,8 +189,10 @@ export function WorkspacePage() {
           reasoning_effort: effort,
           approval_mode: approvalMode,
           conversation_id: conversationId ?? undefined,
+          skill_id: selectedSkills[0]?.id,
         }),
       });
+      setSelectedSkills([]);
       setProjection(emptyProjection);
       setActiveRun({ id: res.run_id, status: res.status, events_url: res.events_url });
       if (conversationId == null || res.conversation_id !== conversationId) {
@@ -289,6 +330,28 @@ export function WorkspacePage() {
         {status && <div role="status">{status}</div>}
 
         <div className="composer" data-testid="composer">
+          {selectedSkills.length > 0 && (
+            <div data-testid="skill-chips" className="skill-chips">
+              {selectedSkills.map((sk) => (
+                <span key={sk.id} className="skill-chip" data-testid={`skill-chip-${sk.id}`}>
+                  {sk.name}
+                  <button aria-label={`remove-skill-${sk.id}`} onClick={() => removeSkill(sk.id)}>
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+          {skillPanel.open && (
+            <div data-testid="skill-overlay" className="skill-overlay">
+              {skillResults.length === 0 && <div>无匹配技能</div>}
+              {skillResults.map((sk) => (
+                <button key={sk.id} data-testid={`skill-option-${sk.id}`} onClick={() => pickSkill(sk)}>
+                  {sk.name}（{sk.id}）— {sk.description}
+                </button>
+              ))}
+            </div>
+          )}
           <textarea
             data-testid="chat-input"
             value={input}
@@ -373,6 +436,46 @@ export function MessageParts({
               >
                 拒绝
               </button>
+            </div>
+          );
+        }
+        if (p.kind === "card" && p.category === "skill_run") {
+          const data = (p.data ?? {}) as Record<string, unknown>;
+          const artifacts = (data.artifacts ?? []) as Record<string, unknown>[];
+          return (
+            <div key={p.id} className="skill-run-card" data-testid={`skill-run-${String(data.run_id)}`}>
+              <h4>QuantSkill 运行：{String(data.skill_id ?? "")}</h4>
+              <dl data-testid="skill-run-fields">
+                <dt>command</dt>
+                <dd data-testid="skill-run-command">{String(data.command ?? "")}</dd>
+                <dt>status</dt>
+                <dd data-testid="skill-run-status">{String(data.status ?? "")}</dd>
+                <dt>exit_code</dt>
+                <dd data-testid="skill-run-exit-code">{String(data.exit_code ?? "--")}</dd>
+                <dt>validation_status</dt>
+                <dd data-testid="skill-run-validation">{String(data.validation_status ?? "")}</dd>
+              </dl>
+              <details data-testid="skill-run-stdout">
+                <summary>stdout</summary>
+                <pre>{String(data.stdout ?? "")}</pre>
+              </details>
+              {(data.stderr ? <pre data-testid="skill-run-stderr">{String(data.stderr)}</pre> : null)}
+              <div data-testid="skill-run-files">
+                {artifacts.map((a) => (
+                  <div key={String(a.path)} data-testid={`skill-file-${String(a.path)}`}>
+                    [{String(a.kind === "generated" ? "生成" : "源")}] {String(a.path)}（{String(a.size_bytes)}B）{" "}
+                    <a
+                      href="#download"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        void apiDownload(String(a.download_url), String(a.path).split("/").pop() ?? String(a.path));
+                      }}
+                    >
+                      下载
+                    </a>
+                  </div>
+                ))}
+              </div>
             </div>
           );
         }

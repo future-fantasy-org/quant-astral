@@ -149,3 +149,6 @@ from app.models.simulation import (  # noqa: F401
     SimTradeModel,
     SimulationAccountModel,
 )
+
+# QuantSkill 域模型
+from app.models.skill import SkillRunModel  # noqa: F401

@@ -10,6 +10,7 @@ import { TuningPage } from "./pages/TuningPage";
 import { SimulationListPage } from "./pages/SimulationListPage";
 import { SimulationDetailPage } from "./pages/SimulationDetailPage";
 import { WorkspacePage } from "./pages/WorkspacePage";
+import { MarketPage } from "./pages/MarketPage";
 import { TranscribePage } from "./pages/TranscribePage";
 import { initPrefs } from "./state/prefs";
 
@@ -18,6 +19,7 @@ initPrefs();
 /** 侧栏 + 路由骨架。工作台占位；策略库/因子库/详情/运行结果/运行历史已挂载。 */
 const NAV = [
   { to: "/", label: "工作台" },
+  { to: "/market", label: "行情" },
   { to: "/transcribe", label: "外部转写" },
   { to: "/strategies", label: "策略库" },
   { to: "/factors", label: "因子库" },
@@ -48,6 +50,7 @@ export function Shell() {
         <Routes>
           <Route path="/" element={<WorkspacePage />} />
           <Route path="/conversations/:id" element={<WorkspacePage />} />
+          <Route path="/market" element={<MarketPage />} />
           <Route path="/transcribe" element={<TranscribePage />} />
           <Route path="/strategies" element={<StrategyLibraryPage kind="strategy" />} />
           <Route path="/factors" element={<StrategyLibraryPage kind="factor" />} />

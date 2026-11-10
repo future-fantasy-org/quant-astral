@@ -359,6 +359,60 @@ def resolve_approval(
 # ---------------------------------------------------------------------------
 
 
+def _resolve_skill_id(run: AgentRunModel) -> str | None:
+    from app.services.skills import find_skill
+
+    sid = (run.context or {}).get("skill_id")
+    if sid and find_skill(str(sid)):
+        return str(sid)
+    m = re.match(r"^/([a-z0-9-]+)", (run.input or "").strip())
+    if m and find_skill(m.group(1)):
+        return m.group(1)
+    return None
+
+
+def _handle_skill_run(
+    session: Session, run: AgentRunModel, conversation: ConversationModel, skill_id: str
+) -> None:
+    """创建 SkillRun → 沙箱执行 → SSE 事件 + 结果卡片（文件清单与下载地址）。"""
+    from app.services import skill_runner
+    from app.services.skills import skill_snapshot_dict
+
+    emit_activity_part(session, run, "skill", f"加载技能 {skill_id}")
+    run_model = skill_runner.run_skill(
+        session,
+        skill_id,
+        user_id=run.user_id,
+        conversation_id=run.conversation_id,
+        chat_run_id=run.id,
+    )
+    append_event(
+        session,
+        run,
+        "skill_run_created",
+        {"run_id": run_model.run_id, "skill_id": skill_id, "sandbox_id": run_model.sandbox_id, "status": run_model.status},
+    )
+    snapshot = skill_snapshot_dict(run_model)
+    append_event(
+        session,
+        run,
+        "skill_run_terminal",
+        {
+            "run_id": run_model.run_id,
+            "status": run_model.status,
+            "exit_code": run_model.exit_code,
+            "validation_status": run_model.validation_status,
+        },
+    )
+    emit_card_part(session, run, "skill_run", snapshot)
+    emit_text_part(
+        session,
+        run,
+        f"技能 {skill_id} 执行完成：status={run_model.status}, exit_code={run_model.exit_code}, validation={run_model.validation_status}。",
+    )
+    _ = conversation
+
+
 def execute_agent_run(run_id: str) -> None:
     from app.db import get_session
     from app.llm.factory import get_llm_client
@@ -374,6 +428,15 @@ def execute_agent_run(run_id: str) -> None:
 
         if run.cancel_requested:
             _finish(session, run, "cancelled")
+            return
+
+        # QuantSkill：skill_id 上下文或 /skill-name 前缀输入 → 直接执行技能
+        skill_id = _resolve_skill_id(run)
+        if skill_id:
+            _handle_skill_run(session, run, conversation, skill_id)
+            if run.status == "waiting_approval":
+                return
+            _finish(session, run, "succeeded")
             return
 
         # LLM 调用
