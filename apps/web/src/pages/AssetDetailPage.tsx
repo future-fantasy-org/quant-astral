@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { ApiClientError, apiFetch, apiPage, type Page } from "../api/client";
 
 export interface Asset {
@@ -33,7 +33,11 @@ interface ValidationError {
 export function AssetDetailPage() {
   const { kind } = useParams<{ kind: string }>();
   const { id } = useParams<{ id: string }>();
-  const assetKind = kind?.startsWith("factor") ? "factor" : "strategy";
+  const location = useLocation();
+  const navigate = useNavigate();
+  // 路由未携带 kind 参数时以路径推导（/factors/:id）
+  const pathKind = location.pathname.startsWith("/factors") ? "factor" : "strategy";
+  const assetKind = (kind ?? pathKind).startsWith("factor") ? "factor" : "strategy";
 
   const [asset, setAsset] = useState<Asset | null>(null);
   const [name, setName] = useState("");
@@ -142,6 +146,24 @@ export function AssetDetailPage() {
     if (id) void loadVersions(id);
   };
 
+  const runNow = async () => {
+    setMessage("");
+    try {
+      const path =
+        assetKind === "factor"
+          ? `/factor/run-analysis/${id}`
+          : `/strategy/run-backtest/${id}`;
+      const submitted = await apiFetch<{ id: string; status: string }>(path, {
+        method: "POST",
+        headers: { "Idempotency-Key": crypto.randomUUID() },
+        body: JSON.stringify({}),
+      });
+      navigate(`/${assetKind === "factor" ? "factors" : "strategies"}/${id}/runs/${submitted.id}`);
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : "运行提交失败");
+    }
+  };
+
   return (
     <div data-testid="asset-detail">
       <h2>{assetKind === "strategy" ? "策略详情" : "因子详情"}</h2>
@@ -207,6 +229,9 @@ export function AssetDetailPage() {
         </button>
         <button data-testid="save-version-btn" onClick={() => void saveVersion()}>
           保存版本
+        </button>
+        <button data-testid="run-btn" onClick={() => void runNow()}>
+          {assetKind === "factor" ? "运行分析" : "运行回测"}
         </button>
       </div>
 
