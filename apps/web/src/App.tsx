@@ -7,6 +7,8 @@ import { BacktestResultPage } from "./pages/BacktestResultPage";
 import { FactorResultPage } from "./pages/FactorResultPage";
 import { RunHistoryPage } from "./pages/RunHistoryPage";
 import { TuningPage } from "./pages/TuningPage";
+import { SimulationListPage } from "./pages/SimulationListPage";
+import { SimulationDetailPage } from "./pages/SimulationDetailPage";
 import { WorkspacePage } from "./pages/WorkspacePage";
 import { TranscribePage } from "./pages/TranscribePage";
 import { initPrefs } from "./state/prefs";
@@ -21,6 +23,7 @@ const NAV = [
   { to: "/factors", label: "因子库" },
   { to: "/history", label: "运行历史" },
   { to: "/tunings", label: "参数调优" },
+  { to: "/simulations", label: "仿真盘" },
   { to: "/settings", label: "设置" },
 ];
 
@@ -54,6 +57,8 @@ export function Shell() {
           <Route path="/factors/:id/runs/:runId" element={<FactorResultPage />} />
           <Route path="/history" element={<RunHistoryPage />} />
           <Route path="/tunings" element={<TuningPage />} />
+          <Route path="/simulations" element={<SimulationListPage />} />
+          <Route path="/simulations/:id" element={<SimulationDetailPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

@@ -45,7 +45,13 @@ def create_app() -> FastAPI:
     from app.api.routes_runs import router as runs_router  # noqa: F401
     from app.api.routes_chat import router as chat_router  # noqa: F401
     from app.api.routes_tunings import router as tunings_router  # noqa: F401
+    from app.api.routes_simulation import router as simulation_router  # noqa: F401
+    from app.api.routes_sim_trade import router as sim_trade_router  # noqa: F401
 
+    # 先注册仿真路由：/strategy/versioned-page 须先于 /strategy/{asset_id} 匹配
+    app.include_router(simulation_router, prefix=API_PREFIX)
+    # 交易数据接口：独立前缀（设计 §7.7），同样走统一信封
+    app.include_router(sim_trade_router, prefix="/pandaApi/poc/trade")
     app.include_router(assets_router, prefix=API_PREFIX)
     app.include_router(runs_router, prefix=API_PREFIX)
     app.include_router(chat_router, prefix=API_PREFIX)

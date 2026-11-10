@@ -138,3 +138,14 @@ from app.models.conversation import (  # noqa: F401
     ConversationModel,
     MessageModel,
 )
+
+# 仿真盘域模型
+from app.models.simulation import (  # noqa: F401
+    SimDailySettlementModel,
+    SimEquityPointModel,
+    SimLogModel,
+    SimOrderModel,
+    SimPositionModel,
+    SimTradeModel,
+    SimulationAccountModel,
+)
