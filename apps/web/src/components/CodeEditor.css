@@ -1,0 +1,78 @@
+/* 代码编辑器：行号槽 + 高亮层与输入层叠加 */
+.qa-code-editor {
+  display: flex;
+  border: 1px solid var(--qa-border-strong);
+  border-radius: var(--qa-radius-md);
+  overflow: hidden;
+  background: var(--qa-bg-elevated);
+  font-family: var(--qa-font-mono);
+  font-size: var(--qa-fs-caption);
+  min-height: 220px;
+}
+
+.qa-code-gutter {
+  padding: 10px 6px 10px 10px;
+  text-align: right;
+  color: var(--qa-text-muted);
+  background: var(--qa-surface-muted);
+  user-select: none;
+  overflow: hidden;
+  line-height: 1.55;
+  min-width: 42px;
+}
+
+.qa-code-line--error {
+  color: var(--qa-danger);
+  font-weight: 700;
+  background: color-mix(in srgb, var(--qa-danger) 12%, transparent);
+}
+
+.qa-code-body {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.qa-code-highlight,
+.qa-code-input {
+  margin: 0;
+  padding: 10px;
+  line-height: 1.55;
+  font-family: var(--qa-font-mono);
+  font-size: inherit;
+  white-space: pre;
+  overflow: auto;
+}
+
+.qa-code-highlight {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  color: var(--qa-text);
+}
+
+.qa-code-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: transparent;
+  color: transparent;
+  caret-color: var(--qa-accent-strong);
+  resize: none;
+  outline: none;
+}
+
+.qa-code-editor--readonly .qa-code-input { pointer-events: none; }
+
+/* 语法配色（暗色主题下自动协调：使用变量） */
+.tok-comment { color: var(--qa-text-muted); font-style: italic; }
+.tok-string { color: #0e9488; }
+.tok-kw { color: #7c3aed; font-weight: 600; }
+.tok-num { color: #b45309; }
+.tok-builtin { color: var(--qa-accent-strong); }
+
+html[data-theme='dark'] .tok-string { color: #2dd4bf; }
+html[data-theme='dark'] .tok-kw { color: #a78bfa; }
+html[data-theme='dark'] .tok-num { color: #fbbf24; }

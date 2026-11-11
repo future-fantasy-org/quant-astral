@@ -1,0 +1,46 @@
+/* 策略详情页样式 */
+.qa-inline-title {
+  font-size: var(--qa-fs-headline);
+  font-weight: 700;
+  border: 1px solid transparent;
+  border-radius: var(--qa-radius-sm);
+  padding: 4px 8px;
+  margin: 8px 0 0 -8px;
+  width: 100%;
+  background: transparent;
+}
+
+.qa-inline-title:hover,
+.qa-inline-title:focus {
+  border-color: var(--qa-border-strong);
+  background: var(--qa-bg-elevated);
+}
+
+.qa-inline-desc {
+  border: 1px solid transparent;
+  border-radius: var(--qa-radius-sm);
+  padding: 2px 8px;
+  margin-left: -8px;
+  width: 100%;
+  color: var(--qa-text-secondary);
+  font-size: var(--qa-fs-caption);
+  background: transparent;
+}
+
+.qa-inline-desc:hover,
+.qa-inline-desc:focus {
+  border-color: var(--qa-border-strong);
+  background: var(--qa-bg-elevated);
+}
+
+.qa-params-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 4px 12px;
+}
+
+details.qa-card summary {
+  cursor: pointer;
+  font-weight: 600;
+  user-select: none;
+}

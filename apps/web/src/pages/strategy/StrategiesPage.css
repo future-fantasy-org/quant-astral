@@ -1,0 +1,55 @@
+/* 资产卡片网格（策略/因子共用） */
+.qa-asset-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: var(--qa-space-4);
+}
+
+.qa-asset-card {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 360px;
+}
+
+.qa-asset-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-decoration: none;
+  color: inherit;
+}
+
+.qa-metric-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.qa-metric-card {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* 详情页左右并排 */
+.qa-split {
+  display: flex;
+  gap: var(--qa-space-4);
+  align-items: stretch;
+}
+
+.qa-split-pane {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--qa-space-3);
+}
+
+@media (max-width: 1100px) {
+  .qa-split { flex-direction: column; }
+}
