@@ -5,7 +5,12 @@ import tempfile
 
 import pytest
 
+# 测试环境与外部隔离：置空 LLM 配置（setdefault 不会覆盖已存在的键），
+# 强制 offline 编排器，忽略 apps/api/.env 的真实 LLM 配置
 os.environ.setdefault("QA_DB_PATH", os.path.join(tempfile.mkdtemp(prefix="qa-test-"), "test.sqlite3"))
+os.environ["LLM_API_KEY"] = ""
+os.environ.pop("LLM_BASE_URL", None)
+os.environ.pop("LLM_MODEL", None)
 
 from fastapi.testclient import TestClient  # noqa: E402
 

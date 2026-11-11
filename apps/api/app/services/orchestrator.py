@@ -19,7 +19,7 @@ def start_chat_run(user_id: str, conversation_id: str | None, input_text: str,
                    approval_mode: str = "auto", active_strategy_id: str | None = None,
                    active_factor_id: str | None = None, skill_ids: list | None = None,
                    template_id: str | None = None, input_message_id: str | None = None,
-                   translate_ctx: dict | None = None) -> dict:
+                   translate_ctx: dict | None = None, task_ctx: dict | None = None) -> dict:
     if not input_text or not input_text.strip():
         raise ApiError(40001, "输入不能为空")
     if not conversation_id:
@@ -46,6 +46,9 @@ def start_chat_run(user_id: str, conversation_id: str | None, input_text: str,
     if translate_ctx:
         db.execute("UPDATE chat_runs SET template_id=? WHERE run_id=?",
                    (json.dumps({"translate": translate_ctx}, ensure_ascii=False), run_id))
+    if task_ctx:
+        db.execute("UPDATE chat_runs SET template_id=? WHERE run_id=?",
+                   (json.dumps({"task": task_ctx}, ensure_ascii=False), run_id))
     threading.Thread(target=_execute, args=(run_id, translate_ctx), daemon=True).start()
     return {"conversation_id": conversation_id, "input_message_id": in_msg,
             "output_message_id": out_msg, "run_id": run_id,
@@ -122,8 +125,17 @@ def _execute(run_id: str, translate_ctx: dict | None):
     ctx = _Ctx(run)
     db.execute("UPDATE chat_runs SET status='running' WHERE run_id=?", (run_id,))
     ctx.emit("run_started", {"status": "running", "provider": run["provider"]})
+    task_ctx = None
+    if run["template_id"]:
+        try:
+            loaded = json.loads(run["template_id"])
+            task_ctx = loaded.get("task")
+        except Exception:
+            task_ctx = None
     try:
-        if translate_ctx:
+        if task_ctx:
+            _run_agent_task(ctx, task_ctx)
+        elif translate_ctx:
             _run_translate(ctx, translate_ctx)
         elif run["provider"] == "offline":
             _run_offline(ctx)
@@ -392,10 +404,23 @@ SYSTEM_PROMPT = """你是量化研究平台 QuantAstral 的研究助手。可用
 create_strategy(draft:{name,description,market,reference_market,code})、edit_strategy(strategy_id,code)、
 validate_code(code,market)、run_backtest(strategy_id)、create_factor(draft:{name,market,code_type,code})、
 run_factor_analysis(factor_id)、query_market(symbol)、translate_strategy(source)、skill_execute(skill_id)。
-策略代码必须定义 STRATEGY_PARAMS 字典与 initialize(ctx)、handle_bar(ctx, data) 函数，只能 import math/statistics。
 数据为合成行情 SYNTHETIC-v2（标的：600000.SH/600519.SH/000001.SZ/600036.SH/000858.SZ/601318.SH、
-510300.SH/510050.SH/159915.SZ、期货 RB/CU/IF/AU）。ctx 提供 buy/sell/positions/params/cash/log，
-期货另有 open_long/open_short/close_long/close_short。请根据用户意图选择工具，闲聊时直接回答。"""
+510300.SH/510050.SH/159915.SZ、期货 RB/CU/IF/AU）。请根据用户意图选择工具，闲聊时直接回答。
+
+策略代码契约（必须严格遵守，写代码前先读）：
+- 顶层必须有 `STRATEGY_PARAMS = {...}` 字典、`def initialize(ctx)` 与 `def handle_bar(ctx, data)`；
+- 只能 import math/statistics；禁止 open/exec/eval/os/sys。
+- `data` 只有一个方法：`data.bars(symbol, n)` 返回截至当日（含预热）最近 n 根日线列表，
+  每个元素是 {"ts","o","h","l","c","v","a"}（o/h/l/c 为 float 价格，v/a 为成交量/额）。
+  取收盘价序列要写 `[b["c"] for b in data.bars(sym, n)]`，没有 data.closes 之类的属性，键名就是单字母。
+  `data.date()` 返回当前日期字符串。
+- `ctx` 提供：`ctx.params`（即 STRATEGY_PARAMS）、`ctx.cash`（可用资金）、
+  `ctx.positions`（{symbol: Position}，Position 是对象，属性访问 pos.qty、pos.avg_cost，无该标的时键不存在）、
+  `ctx.buy(symbol, qty, reason="")`、`ctx.sell(symbol, qty, reason="")`
+  （全平写 `ctx.sell(sym, ctx.positions[sym].qty)`）、`ctx.log(msg)`；
+  期货另有 open_long/open_short/close_long/close_short(contract, lots)。
+- initialize 中给 ctx 挂自定义状态（如 ctx.hist = []）；handle_bar 逐交易日调用。
+- 股票 100 股整手、T+1；期货按手数。仓位金额 = ctx.cash * 比例，qty 取整到 100 的倍数。"""
 
 TOOLS_SPEC = [
     {"name": "create_strategy", "description": "创建策略资产", "parameters": {"type": "object",
@@ -423,10 +448,13 @@ def _run_llm(ctx: _Ctx):
         resp = llm_client.chat_completion(messages, tools=TOOLS_SPEC)
         choice = llm_client.extract_choice(resp)
         if choice["tool_calls"]:
-            messages.append({"role": "assistant", "content": "", "tool_calls": resp["choices"][0]["message"]["tool_calls"]})
-            for call in choice["tool_calls"]:
+            messages.append({"role": "assistant", "content": choice["content"] or "",
+                             "tool_calls": resp["choices"][0]["message"]["tool_calls"]})
+            for tc, call in zip(resp["choices"][0]["message"]["tool_calls"], choice["tool_calls"]):
                 result = _exec_llm_tool(ctx, call["name"], call["arguments"])
-                messages.append({"role": "tool", "name": call["name"],
+                # OpenAI 协议要求 tool 消息携带 tool_call_id 关联来源调用
+                messages.append({"role": "tool", "tool_call_id": tc.get("id"),
+                                 "name": call["name"],
                                  "content": json.dumps(result, ensure_ascii=False, default=str)[:2000]})
             continue
         content = choice["content"]
@@ -458,6 +486,11 @@ def _exec_llm_tool(ctx: _Ctx, name: str, args: dict) -> dict:
         return {"error": f"未知工具 {name}"}
     except ApiError as e:
         return {"error": f"{e.code}: {e.message}"}
+
+
+def _run_agent_task(ctx: _Ctx, task_ctx: dict):
+    from . import agent_tasks
+    agent_tasks._run_agent_task(ctx, task_ctx)
 
 
 # ---------- 审批 ----------

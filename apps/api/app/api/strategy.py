@@ -55,6 +55,36 @@ def delete_strategy(strategy_id: str, confirm_name: str | None = None, user: dic
     return assets.delete_asset("strategy", row, user["id"], confirm_name)
 
 
+# ---------- AI 修复 / AI 优化（契约 §3） ----------
+
+@router.post("/{strategy_id}/ai-repair", status_code=202)
+def ai_repair(strategy_id: str, body: dict, user: dict = Depends(require_user)):
+    """AI 修复：创建关联会话+AgentRun，携带最近校验错误结构化上下文生成修复草稿。"""
+    from ..services import agent_tasks
+    row = assets.require_asset("strategy", strategy_id, user["id"])
+    errors = (body or {}).get("errors")
+    if errors is None:
+        v = validator.validate_strategy_code(row["code"] or "", row["market"], row.get("reference_market"))
+        errors = v["errors"]
+    return agent_tasks.start_task_run(
+        user["id"], f"AI 修复——{row['name']}",
+        f"修复策略「{row['name']}」的质量检查错误",
+        "ai_repair", {"strategy_id": strategy_id, "errors": errors},
+        asset_type="strategy", asset_id=strategy_id)
+
+
+@router.post("/{strategy_id}/ai-optimize", status_code=202)
+def ai_optimize(strategy_id: str, body: dict, user: dict = Depends(require_user)):
+    """AI 优化：创建关联会话并立即发起优化（携带当前代码+最近成功回测指标上下文）。"""
+    from ..services import agent_tasks
+    row = assets.require_asset("strategy", strategy_id, user["id"])
+    return agent_tasks.start_task_run(
+        user["id"], f"AI 优化——{row['name']}",
+        f"优化策略「{row['name']}」",
+        "ai_optimize_strategy", {"strategy_id": strategy_id, "context": body or {}},
+        asset_type="strategy", asset_id=strategy_id)
+
+
 # ---------- 版本族 ----------
 
 @router.get("/{strategy_id}/versions")

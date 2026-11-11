@@ -47,6 +47,32 @@ def delete_factor(factor_id: str, confirm_name: str | None = None, user: dict = 
     return assets.delete_asset("factor", row, user["id"], confirm_name)
 
 
+@router.post("/{factor_id}/ai-optimize", status_code=202)
+def ai_optimize(factor_id: str, body: dict, user: dict = Depends(require_user)):
+    """因子 AI 优化：优化后自动提交新的因子分析（产品 §5.2）。"""
+    from ..services import agent_tasks
+    row = assets.require_asset("factor", factor_id, user["id"])
+    return agent_tasks.start_task_run(
+        user["id"], f"AI 优化——{row['name']}",
+        f"优化因子「{row['name']}」并重新分析",
+        "ai_optimize_factor", {"factor_id": factor_id, "context": body or {}},
+        asset_type="factor", asset_id=factor_id)
+
+
+@router.post("/{factor_id}/to-strategy", status_code=202)
+def to_strategy(factor_id: str, body: dict, user: dict = Depends(require_user)):
+    """因子转策略（产品 §5.3）：按选股/期货配置生成策略草稿，校验通过后入库，不自动回测。"""
+    from ..services import agent_tasks
+    row = assets.require_asset("factor", factor_id, user["id"])
+    if not (row["code"] or "").strip():
+        raise ApiError(40902, "因子尚无代码，无法转策略")
+    return agent_tasks.start_task_run(
+        user["id"], f"因子转策略——{row['name']}",
+        f"将因子「{row['name']}」转为策略",
+        "to_strategy", {"factor_id": factor_id, "config": body or {}},
+        asset_type="factor", asset_id=factor_id)
+
+
 @router.get("/{factor_id}/versions")
 def list_versions(factor_id: str, user: dict = Depends(require_user)):
     return {"items": assets.list_versions("factor", factor_id, user["id"])}
