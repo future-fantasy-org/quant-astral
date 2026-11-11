@@ -61,11 +61,14 @@ def create_app() -> FastAPI:
     from .api import factor as factor_api
     from .api import runs as runs_api
     from .api import chat as chat_api
+    from .api import tuning as tuning_api
     app.include_router(auth_api.router, prefix="/pandaApi/agent_quant/api")
     app.include_router(strategy_api.router, prefix="/pandaApi/agent_quant/api")
     app.include_router(factor_api.router, prefix="/pandaApi/agent_quant/api")
     app.include_router(runs_api.router, prefix="/pandaApi/agent_quant/api")
     app.include_router(chat_api.router, prefix="/pandaApi/agent_quant/api")
+    app.include_router(tuning_api.router, prefix="/pandaApi/agent_quant/api")
+    app.include_router(tuning_api.history, prefix="/pandaApi/agent_quant/api")
 
     return app
 
