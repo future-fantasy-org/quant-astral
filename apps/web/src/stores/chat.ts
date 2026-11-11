@@ -44,6 +44,12 @@ export interface RunState {
   stopping: boolean;
 }
 
+/** 会话关联的活动产物（asset_card 点击后打开面板） */
+export interface ActiveAsset {
+  kind: 'strategy' | 'factor';
+  id: string;
+}
+
 interface ChatState {
   conversations: Conversation[];
   conversationsLoading: boolean;
@@ -54,6 +60,8 @@ interface ChatState {
   runsByConv: Record<string, RunState>;
   /** 当前激活会话 id（切换模块保留） */
   activeConvId: string | null;
+  /** conversation_id → 活动产物（切换模块再返回保留） */
+  assetByConv: Record<string, ActiveAsset>;
 }
 
 export const chatStore = createStore<ChatState>({
@@ -63,6 +71,7 @@ export const chatStore = createStore<ChatState>({
   messagesByConv: {},
   runsByConv: {},
   activeConvId: null,
+  assetByConv: {},
 });
 
 export const chatActions = {
@@ -108,6 +117,14 @@ export const chatActions = {
 
   setActiveConv(id: string | null): void {
     chatStore.setState({ activeConvId: id });
+  },
+
+  setActiveAsset(convId: string, asset: ActiveAsset | null): void {
+    chatStore.setState((s) => ({
+      assetByConv: asset
+        ? { ...s.assetByConv, [convId]: asset }
+        : Object.fromEntries(Object.entries(s.assetByConv).filter(([k]) => k !== convId)),
+    }));
   },
 
   setMessages(convId: string, messages: ChatMessage[]): void {

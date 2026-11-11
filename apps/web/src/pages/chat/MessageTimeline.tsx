@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../../stores/createStore';
 import { chatActions, chatStore, type ChatMessage, type ChatPart } from '../../stores/chat';
+import { assetFromCardData } from './AssetPanel';
 import { chatApi } from '../../lib/chatApi';
 import { markStopping } from '../../lib/chatProjection';
 import { uiActions } from '../../stores/ui';
@@ -11,7 +12,7 @@ import { fmtDateTime } from '../../lib/format';
 import { RUN_STATUS_LABEL } from '../../types/api';
 
 /** 单个部件渲染 */
-function PartView({ runId, part }: { runId: string | null; part: ChatPart }) {
+function PartView({ convId, runId, part }: { convId: string; runId: string | null; part: ChatPart }) {
   const [expanded, setExpanded] = useState(part.kind !== 'activity');
   const [resolving, setResolving] = useState(false);
   const [resolved, setResolved] = useState<string | null>(
@@ -75,6 +76,18 @@ function PartView({ runId, part }: { runId: string | null; part: ChatPart }) {
             ))}
           </tbody>
         </table>
+        {(() => {
+          const asset = assetFromCardData(part.data);
+          if (!asset) return null;
+          return (
+            <button
+              className="qa-btn qa-btn--sm qa-btn--accent"
+              onClick={() => chatActions.setActiveAsset(convId, asset)}
+            >
+              ⧉ 在产物面板{asset.kind === 'strategy' ? '编辑策略' : '编辑因子'}
+            </button>
+          );
+        })()}
       </div>
     );
   }
@@ -266,7 +279,7 @@ function AssistantMessage({ convId, msg, run }: { convId: string; msg: ChatMessa
       </div>
       <div className="qa-msg-bubble qa-msg-bubble--assistant">
         {msg.parts.map((p) => (
-          <PartView key={p.part_id} runId={run?.runId ?? null} part={p} />
+          <PartView key={p.part_id} convId={convId} runId={run?.runId ?? null} part={p} />
         ))}
         {msg.parts.length === 0 && isStreaming && (
           <div className="qa-row" style={{ gap: 8 }}>

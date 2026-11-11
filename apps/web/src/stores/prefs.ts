@@ -12,12 +12,17 @@ interface PrefsState {
   sidebarCollapsed: boolean;
   /** 会话列表区域高度（px，拖动分隔线） */
   sessionsHeight: number;
+  /** 对话产物面板宽度（px，拖动分隔线，持久化） */
+  assetPanelWidth: number;
 }
 
 const PREFS_KEY = 'qa_prefs';
 const DEFAULT_SESSIONS_HEIGHT = 280;
 const MIN_SESSIONS_HEIGHT = 120;
 const MAX_SESSIONS_HEIGHT = 640;
+export const DEFAULT_ASSET_PANEL_WIDTH = 440;
+const MIN_ASSET_PANEL_WIDTH = 300;
+const MAX_ASSET_PANEL_WIDTH = 760;
 export { DEFAULT_SESSIONS_HEIGHT, MIN_SESSIONS_HEIGHT, MAX_SESSIONS_HEIGHT };
 
 function loadInitial(): PrefsState {
@@ -26,6 +31,7 @@ function loadInitial(): PrefsState {
     fontSize: 'md',
     sidebarCollapsed: false,
     sessionsHeight: DEFAULT_SESSIONS_HEIGHT,
+    assetPanelWidth: DEFAULT_ASSET_PANEL_WIDTH,
   };
   try {
     const raw = localStorage.getItem(PREFS_KEY);
@@ -78,6 +84,11 @@ export const prefsActions = {
   setSessionsHeight(px: number): void {
     const clamped = Math.min(MAX_SESSIONS_HEIGHT, Math.max(MIN_SESSIONS_HEIGHT, px));
     prefsStore.setState({ sessionsHeight: clamped });
+    persist();
+  },
+  setAssetPanelWidth(px: number): void {
+    const clamped = Math.min(MAX_ASSET_PANEL_WIDTH, Math.max(MIN_ASSET_PANEL_WIDTH, px));
+    prefsStore.setState({ assetPanelWidth: clamped });
     persist();
   },
 };

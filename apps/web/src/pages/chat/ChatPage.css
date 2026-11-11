@@ -1,6 +1,15 @@
-/* 对话工作台样式 */
+/* 对话工作台样式：主列 + 产物面板并排（窄屏由面板自身切抽屉） */
 .qa-chat-page {
   flex: 1;
+  display: flex;
+  flex-direction: row;
+  min-height: 0;
+  min-width: 0;
+}
+
+.qa-chat-main {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   min-height: 0;

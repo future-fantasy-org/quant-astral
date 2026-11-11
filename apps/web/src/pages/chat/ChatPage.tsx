@@ -11,6 +11,7 @@ import { StateView } from '../../components/common';
 import { TemplatesEmptyState } from './TemplatesEmptyState';
 import { MessageTimeline } from './MessageTimeline';
 import { Composer, type ComposerValue } from './Composer';
+import { AssetPanelHost } from './AssetPanel';
 import './ChatPage.css';
 
 export function ChatPage() {
@@ -168,6 +169,7 @@ export function ChatPage() {
 
   return (
     <div className="qa-chat-page">
+      <div className="qa-chat-main">
       {convId && conv && (
         <header className="qa-chat-header">
           <h1 style={{ fontSize: 'var(--qa-fs-lead)' }}>{conv.title}</h1>
@@ -203,6 +205,8 @@ export function ChatPage() {
         }}
         onTranslate={(p, c) => void onTranslate(p, c)}
       />
+      </div>
+      {convId && <AssetPanelHost convId={convId} />}
     </div>
   );
 }
