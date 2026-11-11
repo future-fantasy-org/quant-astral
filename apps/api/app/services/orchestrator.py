@@ -288,6 +288,28 @@ def _maybe_approval(ctx: _Ctx, action: str, target: str, summary: str, draft: di
 
 def _run_offline(ctx: _Ctx):
     route = offline.route_intent(ctx.run["input"])
+    # 携带 skill_ids 时优先执行 QuantSkill（工具 skill_execute）
+    skill_ids = json.loads(ctx.run["skill_ids"] or "[]")
+    if skill_ids:
+        from . import skills as skills_svc
+        summaries = []
+        for sid in skill_ids:
+            try:
+                rec = skills_svc.execute_skill(ctx.user_id, sid, {"question": ctx.run["input"]},
+                                               conversation_id=ctx.conv_id, chat_run_id=ctx.run_id)
+                ctx.tool_call("skill_execute", {"skill_id": sid},
+                              f"技能 {sid} 执行 {rec['status']}（退出码 {rec['exit_code']}）")
+                ctx.card_part({"skill_run_id": rec["id"], "run_id": rec["run_id"], "skill_id": sid,
+                               "status": rec["status"], "exit_code": rec["exit_code"],
+                               "validation_status": rec["validation_status"],
+                               "artifacts": rec["artifacts"]}, "skill_card")
+                summaries.append(f"{sid}: {rec['status']}，退出码 {rec['exit_code']}，"
+                                 f"验证 {rec['validation_status']}，产物 {len(rec['artifacts'])} 个")
+            except ApiError as e:
+                summaries.append(f"{sid}: 执行失败 {e.message}")
+        ctx.text_part("QuantSkill 执行完成：" + "；".join(summaries) +
+                      "。执行成功、退出码为零与结果可信是不同判断，请查看报告。", first=True)
+        return
     intent = route["intent"]
     if intent == "create_strategy":
         draft = offline.gen_strategy_draft(route, ctx.run["input"])
