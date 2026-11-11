@@ -19,7 +19,9 @@ export class ApiError extends Error {
   }
 }
 
-const BASE = '/pandaApi/agent_quant/api';
+/** 统一入口前缀（契约 §0） */
+export const API_BASE = '/pandaApi/agent_quant/api';
+const BASE = API_BASE;
 
 function authHeaders(): Record<string, string> {
   const token = authStore.getState().token;  return token ? { Authorization: `Bearer ${token}` } : {};

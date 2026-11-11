@@ -12,6 +12,12 @@ interface ProjectionCtx {
 
 const ctxMap = new Map<string, ProjectionCtx>();
 
+/** 从事件数据提取 seq（平铺形状） */
+function seqOf(d: unknown): number {
+  const v = (d as { seq?: number })?.seq;
+  return typeof v === 'number' ? v : 0;
+}
+
 function upsertPart(convId: string, messageId: string, part: ChatPart): void {
   const msgs = chatStore.getState().messagesByConv[convId] ?? [];
   const msg = msgs.find((m) => m.id === messageId);
@@ -60,8 +66,36 @@ export function projectChatRun(opts: {
         break;
       }
       case 'part_created': {
-        const part = ev.data?.part as ChatPart | undefined;
-        if (part) upsertPart(conversationId, outputMessageId, part);
+        // 兼容两种形状：{part:{...}}（契约直译）与字段平铺 {part_id,kind,content,...}（后端实际）
+        const d = ev.data ?? {};
+        const part = (d.part as ChatPart | undefined) ?? {
+          part_id: d.part_id,
+          kind: d.kind ?? 'text',
+          type: d.type ?? d.kind ?? 'text',
+          status: d.status ?? 'done',
+          content: d.content ?? '',
+          data: d.data ?? null,
+          seq_start: seqOf(d),
+          seq_end: seqOf(d),
+        };
+        if (part && part.part_id) upsertPart(conversationId, outputMessageId, part);
+        break;
+      }
+      case 'asset_card': {
+        // 资产产物卡（后端扩展事件）：投影为 card 部件
+        const d = ev.data ?? {};
+        if (d.part_id) {
+          upsertPart(conversationId, outputMessageId, {
+            part_id: d.part_id,
+            kind: 'card',
+            type: 'asset_card',
+            status: 'done',
+            content: (d.data as { name?: string })?.name ? `产物：${(d.data as { name: string }).name}` : '资产产物',
+            data: d.data ?? null,
+            seq_start: seqOf(d),
+            seq_end: seqOf(d),
+          });
+        }
         break;
       }
       case 'part_appended': {

@@ -16,11 +16,15 @@ export interface ChatTemplate {
 export interface ModelInfo {
   id: string;
   name?: string;
+  /** 后端 /chat/models 实际返回的展示名 */
+  label?: string;
 }
 
 export interface ChatModelsResp {
-  models: ModelInfo[];
-  reasoning_efforts: string[];
+  /** 契约直译形状；后端实际把列表放在顶层 items（运行时兼容两者） */
+  models?: ModelInfo[];
+  reasoning_efforts?: string[];
+  approval_modes?: string[];
 }
 
 export interface QuantSkill {
@@ -48,8 +52,16 @@ export const chatApi = {
     );
   },
 
-  models(): Promise<ChatModelsResp> {
-    return apiFetch<ChatModelsResp>('/chat/models');
+  models(): Promise<{ list: ModelInfo[]; efforts: string[] }> {
+    // 后端实际形状：{items:[{id,provider,label}], reasoning_efforts, approval_modes}；
+    // 同时兼容契约直译的 {models:[...]}
+    return apiFetch<ChatModelsResp & { items?: ModelInfo[] }>('/chat/models').then((r) => ({
+      list: (r.models ?? r.items ?? []).map((m) => ({
+        id: m.id,
+        name: (m as { label?: string }).label ?? m.name ?? m.id,
+      })),
+      efforts: r.reasoning_efforts?.length ? r.reasoning_efforts : ['low', 'medium', 'high'],
+    }));
   },
 
   skills(q = ''): Promise<QuantSkill[]> {

@@ -52,11 +52,11 @@ export function Composer({
     chatApi
       .models()
       .then((r) => {
-        if (r.models?.length) {
-          setModels(r.models);
-          setModel((m) => m || r.models[0].id);
+        if (r.list.length) {
+          setModels(r.list);
+          setModel((m) => m || r.list[0].id);
         }
-        if (r.reasoning_efforts?.length) setEfforts(r.reasoning_efforts);
+        if (r.efforts.length) setEfforts(r.efforts);
       })
       .catch(() => { /* 离线兜底：保持默认 */ });
   }, []);

@@ -79,3 +79,26 @@ describe('chatProjection', () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe('chatProjection 平铺事件兼容', () => {
+  it('兼容后端平铺 part_created 与 asset_card 事件', async () => {
+    vi.stubGlobal(
+      'fetch',
+      mockSse([
+        'id: 1\nevent: part_created\ndata: {"part_id":"pt1","kind":"text","content":"已生成因子","seq":1}\n\n',
+        'id: 2\nevent: asset_card\ndata: {"part_id":"ac1","kind":"card","data":{"factor_id":"f1","name":"成交量排名因子"},"seq":2}\n\n',
+        'id: 3\nevent: run_finished\ndata: {"status":"succeeded"}\n\n',
+      ]),
+    );
+    const convId = 'c3';
+    seed(convId, 'm2');
+    projectChatRun({ conversationId: convId, runId: 'r3', eventsUrl: '/events', outputMessageId: 'm2' });
+    await vi.waitFor(() => {
+      expect(chatStore.getState().messagesByConv[convId]?.find((m) => m.id === 'm2')?.status).toBe('succeeded');
+    });
+    const parts = chatStore.getState().messagesByConv[convId]!.find((m) => m.id === 'm2')!.parts;
+    expect(parts.find((p) => p.part_id === 'pt1')?.content).toBe('已生成因子');
+    expect(parts.find((p) => p.part_id === 'ac1')?.kind).toBe('card');
+    vi.unstubAllGlobals();
+  });
+});

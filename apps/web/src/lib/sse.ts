@@ -35,6 +35,14 @@ export interface SseClientOptions {
   signal?: AbortSignal;
 }
 
+import { API_BASE } from './fetchClient';
+
+/** 归一化事件流地址：后端 events_url 相对统一入口（如 /chat/runs/x/events） */
+function resolveEventsUrl(url: string): string {
+  if (url.startsWith('http') || url.startsWith('/pandaApi')) return url;
+  return `${API_BASE}${url.startsWith('/') ? '' : '/'}${url}`;
+}
+
 export class SseClient {
   private opts: SseClientOptions;
   private lastSeq: number;
@@ -76,7 +84,7 @@ export class SseClient {
   private async connect(): Promise<void> {
     this.controller = new AbortController();
     try {
-      const resp = await fetch(this.opts.url, {
+      const resp = await fetch(resolveEventsUrl(this.opts.url), {
         headers: {
           Accept: 'text/event-stream',
           ...(this.opts.token ? { Authorization: `Bearer ${this.opts.token}` } : {}),
