@@ -62,13 +62,17 @@ def create_app() -> FastAPI:
     from .api import runs as runs_api
     from .api import chat as chat_api
     from .api import tuning as tuning_api
+    from .api import simulation as sim_api
     app.include_router(auth_api.router, prefix="/pandaApi/agent_quant/api")
+    # 注意注册顺序：/strategy/versioned-page 等固定路径必须先于 /strategy/{id} 参数路由
+    app.include_router(sim_api.router, prefix="/pandaApi/agent_quant/api")
+    app.include_router(runs_api.router, prefix="/pandaApi/agent_quant/api")
     app.include_router(strategy_api.router, prefix="/pandaApi/agent_quant/api")
     app.include_router(factor_api.router, prefix="/pandaApi/agent_quant/api")
-    app.include_router(runs_api.router, prefix="/pandaApi/agent_quant/api")
     app.include_router(chat_api.router, prefix="/pandaApi/agent_quant/api")
     app.include_router(tuning_api.router, prefix="/pandaApi/agent_quant/api")
     app.include_router(tuning_api.history, prefix="/pandaApi/agent_quant/api")
+    app.include_router(sim_api.trade, prefix="/pandaApi")  # trade 路由自带 /poc/trade 前缀
 
     return app
 
