@@ -25,7 +25,7 @@ export function NotificationsPage() {
 
   const load = useCallback(() => {
     setState('loading');
-    apiGetPage<SysMessage>('/pandaApi/getMessages', { pageNo: 1, pageSize, offset: 0 })
+    apiGetPage<SysMessage>('/pandaApi/systemMessage/getMessages', { pageNo: 1, pageSize, offset: 0 })
       .then((p: Page<SysMessage> & { items: SysMessage[] }) => {
         setItems(p.items);
         setState(p.items.length === 0 ? 'empty' : 'success');
@@ -41,7 +41,7 @@ export function NotificationsPage() {
   const loadMore = async () => {
     setLoadingMore(true);
     try {
-      const p = await apiGetPage<SysMessage>('/pandaApi/getMessages', { pageNo: Math.floor(offset / pageSize) + 2, pageSize, offset: offset + pageSize });
+      const p = await apiGetPage<SysMessage>('/pandaApi/systemMessage/getMessages', { pageNo: Math.floor(offset / pageSize) + 2, pageSize, offset: offset + pageSize });
       setItems((prev) => [...prev, ...p.items]);
       setOffset((o) => o + pageSize);
     } catch (e) {
@@ -53,7 +53,7 @@ export function NotificationsPage() {
 
   const markRead = async (ids: string[] | 'all') => {
     try {
-      await apiFetch('/pandaApi/markRead', { method: 'POST', body: { ids } });
+      await apiFetch('/pandaApi/systemMessage/markRead', { method: 'POST', body: { ids } });
       if (ids === 'all') setItems((prev) => prev.map((m) => ({ ...m, status: 'read' })));
       else setItems((prev) => prev.map((m) => (ids.includes(m.id) ? { ...m, status: 'read' } : m)));
     } catch (e) {
