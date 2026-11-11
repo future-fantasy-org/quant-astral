@@ -110,6 +110,8 @@ def create_tuning(user_id: str, strategy_id: str, body: dict) -> dict:
     asset = require_asset("strategy", strategy_id, user_id)
     source_params = validator.parse_strategy_params(asset["code"]) or {}
     combos = list(itertools.product(*[space[k] for k in sorted(space)]))[:max_candidates]
+    from . import wallet
+    wallet.deduct(user_id, wallet.COST_TUNING_PER_CANDIDATE * len(combos), "参数调优任务")
     tid = new_id()
     db.execute("INSERT INTO tuning_tasks(id,user_id,strategy_id,objective,param_space,source_code_hash,"
                "source_params,source_code,status,total,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
@@ -177,7 +179,7 @@ def _worker(tid: str):
         params["symbols"] = effective.get("symbols") or (source_params.get("symbols") or None) or \
             (["600000.SH", "600036.SH", "600519.SH"])
         run = submit_run(t["user_id"], "backtest", "strategy", t["strategy_id"], params, None,
-                         {"tuning": tid})
+                         {"tuning": tid}, charge=False)
         # 覆盖代码快照为候选代码
         db.execute("UPDATE runs SET code=?, kind='backtest', id=? WHERE id=?", (code, run["id"], run["id"]))
         db.execute("UPDATE tuning_candidates SET run_id=?, status='running' WHERE tuning_id=? AND run_id=?",

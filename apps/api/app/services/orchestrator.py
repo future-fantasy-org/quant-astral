@@ -34,6 +34,8 @@ def start_chat_run(user_id: str, conversation_id: str | None, input_text: str,
     out_msg = chat_svc.add_message(conversation_id, user_id, "assistant", "")["id"]
     run_id = new_id()
     provider = "openai-compat" if (llm_client.has_key() and model != "offline") else "offline"
+    from . import wallet
+    wallet.deduct(user_id, wallet.COST_LLM, "对话运行（LLM）")
     db.execute("INSERT INTO chat_runs(run_id,user_id,conversation_id,input_message_id,output_message_id,input,"
                "model,reasoning_effort,approval_mode,active_strategy_id,active_factor_id,skill_ids,template_id,"
                "status,provider,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",

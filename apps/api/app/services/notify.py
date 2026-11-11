@@ -15,7 +15,8 @@ def summary(user_id: str) -> dict:
 def get_messages(user_id: str, page_no: int = 1, page_size: int = 20) -> dict:
     rows = db.query("SELECT * FROM notifications WHERE user_id=? ORDER BY created_at DESC", (user_id,))
     start = (page_no - 1) * page_size
-    page = rows[start:start + page_size]
+    page = [{"id": r["id"], "title": r["title"], "content": r["content"], "type": r["type"],
+             "status": r["status"], "createdAt": r["created_at"]} for r in rows[start:start + page_size]]
     return {"items": page, "total": len(rows), "has_more": start + page_size < len(rows)}
 
 

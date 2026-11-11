@@ -59,7 +59,7 @@ def _to_date(s):
 
 
 def submit_run(user_id: str, kind: str, asset_type: str, asset_id: str, overrides: dict,
-               idem_key: str | None, body_for_fp: dict) -> dict:
+               idem_key: str | None, body_for_fp: dict, charge: bool = True) -> dict:
     """提交回测/因子分析：校验 → 冻结快照 → 幂等 → 后台线程执行。"""
     from . import assets as assets_svc
     asset = assets_svc.require_asset(asset_type, asset_id, user_id)
@@ -102,6 +102,10 @@ def submit_run(user_id: str, kind: str, asset_type: str, asset_id: str, override
         raise ApiError(42001, f"数据不足：标的 {unknown} 不在 SYNTHETIC-v2 标的清单中")
     symbols = known
 
+    from . import wallet
+    if charge:
+        cost = wallet.COST_BACKTEST if kind == "backtest" else wallet.COST_ANALYSIS
+        wallet.deduct(user_id, cost, "回测运行" if kind == "backtest" else "因子分析运行")
     run_id = new_id()
     params_snapshot = dict(params)
     params_snapshot["symbols"] = symbols
@@ -268,6 +272,15 @@ _cancel_events: dict[str, threading.Event] = {}
 
 def _finish(run_id: str, status: str, error: str | None, result: dict | None = None):
     db.execute("UPDATE runs SET status=?, error=?, finished_at=? WHERE id=?", (status, error, now_iso(), run_id))
+    _audit(run_id, status, error)
+
+
+def _audit(run_id: str, status: str, error: str | None = None):
+    run = db.one("SELECT user_id FROM runs WHERE id=?", (run_id,))
+    if run:
+        db.execute("INSERT INTO audit_log(user_id,action,target,detail,created_at) VALUES(?,?,?,?,?)",
+                   (run["user_id"], f"run.{status}", run_id,
+                    json.dumps({"error": error}, ensure_ascii=False) if error else None, now_iso()))
     emit_event(run_id, "run_finished", {"status": status, "error": error})
     run = db.one("SELECT * FROM runs WHERE id=?", (run_id,))
     _notify(run)

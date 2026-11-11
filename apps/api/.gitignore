@@ -1,0 +1,5 @@
+__pycache__/
+*.sqlite3*
+.skill_workspaces/
+.env
+.pytest_cache/
