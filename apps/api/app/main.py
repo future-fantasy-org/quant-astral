@@ -59,9 +59,11 @@ def create_app() -> FastAPI:
     from .api import auth as auth_api
     from .api import strategy as strategy_api
     from .api import factor as factor_api
+    from .api import runs as runs_api
     app.include_router(auth_api.router, prefix="/pandaApi/agent_quant/api")
     app.include_router(strategy_api.router, prefix="/pandaApi/agent_quant/api")
     app.include_router(factor_api.router, prefix="/pandaApi/agent_quant/api")
+    app.include_router(runs_api.router, prefix="/pandaApi/agent_quant/api")
 
     return app
 

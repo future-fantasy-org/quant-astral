@@ -86,6 +86,7 @@ CREATE TABLE IF NOT EXISTS runs (
     asset_id TEXT,
     status TEXT NOT NULL DEFAULT 'queued',
     cancel_requested INTEGER NOT NULL DEFAULT 0,
+    event_seq INTEGER NOT NULL DEFAULT 0,
     params TEXT NOT NULL DEFAULT '{}',
     code TEXT NOT NULL DEFAULT '',
     code_type TEXT,
