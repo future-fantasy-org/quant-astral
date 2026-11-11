@@ -19,9 +19,8 @@ _seq_lock = threading.Lock()
 
 def emit_event(run_id: str, etype: str, payload: dict) -> int:
     with _seq_lock:
-        run = db.one("SELECT event_seq FROM runs WHERE id=?", (run_id,))
-        seq = (run["event_seq"] if run else 0) + 1
-        db.execute("UPDATE runs SET event_seq=? WHERE id=?", (seq, run_id))
+        row = db.one("SELECT MAX(seq) AS n FROM run_events WHERE run_id=?", (run_id,))
+        seq = (row["n"] or 0) + 1
         db.execute("INSERT INTO run_events(run_id,seq,type,payload,created_at) VALUES(?,?,?,?,?)",
                    (run_id, seq, etype, json.dumps(payload, ensure_ascii=False), now_iso()))
     return seq
@@ -118,8 +117,10 @@ def submit_run(user_id: str, kind: str, asset_type: str, asset_id: str, override
 
 
 def run_row(run: dict, asset: dict | None = None) -> dict:
+    ev = db.one("SELECT MAX(seq) AS n FROM run_events WHERE run_id=?", (run["id"],))
+    seq = (ev["n"] or 0) if ev else 0
     out = {"id": run["id"], "kind": run["kind"], "asset_type": run["asset_type"], "asset_id": run["asset_id"],
-           "status": run["status"], "event_seq": run["event_seq"],
+           "status": run["status"], "event_seq": seq,
            "cancel_requested": bool(run["cancel_requested"]), "params": json.loads(run["params"] or "{}"),
            "progress": {"stage": run["progress_stage"], "percent": run["progress_percent"]},
            "metrics": json.loads(run["metrics"]) if run["metrics"] else None,
