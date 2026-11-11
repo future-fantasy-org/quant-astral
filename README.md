@@ -5,7 +5,7 @@
 ## 结构
 
 - `version2/api`：Python FastAPI 后端（`/pandaApi` 前缀 REST + SSE），SQLite 存储，合成确定性行情，真实 LLM 经 OpenAI 兼容接口接入。
-- `version2/web`：React + TypeScript + Vite 前端（品牌 QuantAstral）。
+- `version2/web`：React + TypeScript + Vite 前端（品牌 QuantAstral，Tailwind CSS v4 + shadcn 风格组件库，视觉规格见 `version2/web/DESIGN.md`）。
 - `docs/`：产品功能、系统设计、UI/UX 规格与 version2 API 契约。
 - `version1/`：上一期归档实现，仅作参考，不参与构建。
 
