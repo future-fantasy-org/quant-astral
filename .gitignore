@@ -9,3 +9,5 @@ apps/api/.skill_workspaces/
 __pycache__/
 .pytest_cache/
 .coverage
+apps/web/node_modules/
+apps/web/dist/
