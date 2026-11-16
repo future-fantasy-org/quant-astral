@@ -229,9 +229,14 @@ async def run_backtest(sid: str, request: Request, user: dict = UserDep,
             row = db.one("SELECT id, status, params FROM runs WHERE id=?", (existing,))
             return ok({"run_id": existing, "status": row["status"] if row else "queued",
                        "params": uj(row["params"], {}) if row else {}}, status_code=201)
+    _BT_KEYS = {"init_balance", "init_cash", "period_start", "period_end", "frequency",
+                "slippage", "commission_rate", "margin_rate", "standard_symbol", "benchmark"}
+    bt_override = (body or {}).get("backtest")
+    if bt_override is None and body and any(k in body for k in _BT_KEYS):
+        bt_override = {k: v for k, v in body.items() if k in _BT_KEYS}   # flat-body compatibility
     result = runs_svc.submit_backtest(
         user, sid,
-        bt_override=(body or {}).get("backtest"),
+        bt_override=bt_override,
         sp_override=(body or {}).get("strategy"),
         idem_key=idempotency_key, fingerprint=fp,
     )

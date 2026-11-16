@@ -188,7 +188,9 @@ export default function StrategyDetailPage() {
     setRunning(true)
     startedRef.current = Date.now()
     try {
-      const res = await api.post<{ run_id: string }>(`/strategy/run-backtest/${detail.id}`, undefined, {
+      const res = await api.post<{ run_id: string }>(`/strategy/run-backtest/${detail.id}`, {
+        backtest: { ...draftParams },
+      }, {
         idempotencyKey: crypto.randomUUID(),
       })
       toast.success('回测任务已提交')
