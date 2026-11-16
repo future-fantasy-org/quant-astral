@@ -38,7 +38,7 @@ function TemplateGrid({
   }, [templates])
 
   return (
-    <div className="mx-auto max-w-3xl px-5 pb-10 pt-[7vh]">
+    <div className="@container mx-auto w-full max-w-3xl px-4 pb-10 pt-[7vh] sm:px-5">
       <img src="/logo.svg" alt="" className="mb-3 size-10" />
       <h1 className="text-[27px] font-bold tracking-[-0.025em] text-ink">想从哪儿开始？</h1>
       <p className="mt-1.5 text-[14px] text-muted">描述一个研究想法，或从下面的模板开始。</p>
@@ -52,7 +52,7 @@ function TemplateGrid({
                 {meta.label}
                 <span className="tnum text-xs font-normal text-muted/60">{items.length}</span>
               </h2>
-              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="grid grid-cols-1 gap-2.5 @[440px]:grid-cols-2 @[700px]:grid-cols-3">
                 {items.map((t) => (
                   <button
                     key={t.id}
