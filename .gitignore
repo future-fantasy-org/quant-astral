@@ -14,3 +14,7 @@ __pycache__/
 apps/api/.env
 apps/api/.skill_workspaces/
 node_modules/
+apps/api/market.sqlite3
+apps/api/chat.sqlite3
+apps/api/sim.sqlite3
+apps/api/.logs/
