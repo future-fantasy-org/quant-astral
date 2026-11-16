@@ -67,10 +67,21 @@ def _parse_date(v: str):
     return datetime.strptime(s, "%Y%m%d").date()
 
 
+def _normalize_symbol(sym: str) -> str:
+    s = str(sym).strip().upper()
+    if s in ("RB", "CU", "IF", "AU") or "." in s:
+        return s
+    if s.isdigit() and len(s) == 6:
+        return s + (".SH" if s[0] in "69" else ".SZ")
+    return s
+
+
 def _strategy_symbols(code_params: dict, market: str) -> list[str]:
-    syms = code_params.get("symbols") or code_params.get("contracts") or []
+    syms = (code_params.get("symbols") or code_params.get("contracts")
+            or code_params.get("symbol") or code_params.get("contract") or [])
     if isinstance(syms, str):
         syms = [s.strip() for s in syms.split(",") if s.strip()]
+    syms = [_normalize_symbol(s) for s in syms if s] if isinstance(syms, list) else []
     if not syms:
         if market == "futures":
             syms = ["RB", "CU"]

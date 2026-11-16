@@ -159,10 +159,11 @@ export default function WorkbenchPage() {
   }, [convId])
 
   const setPart = (messageId: string, partId: string, updater: (p: Part) => Part) => {
+    if (!partId) return
     setMessages((prev) =>
       (prev ?? []).map((m) =>
         m.id === messageId
-          ? { ...m, parts: m.parts.some((p) => p.part_id === partId) ? m.parts.map((p) => (p.part_id === partId ? updater(p) : p)) : [...m.parts, updater({ part_id: partId, kind: 'text' } as Part)] }
+          ? { ...m, parts: m.parts.some((p) => p.part_id === partId) ? m.parts.map((p) => (p.part_id === partId ? updater(p) : p)) : [...m.parts, updater({ part_id: partId, kind: 'activity' } as Part)] }
           : m,
       ),
     )
@@ -173,10 +174,13 @@ export default function WorkbenchPage() {
     const mid = runInfo.outputMessageId
     switch (event) {
       case 'part_created': {
-        const part = data.part ?? data
+        const raw = data.part ?? data
+        const part = { ...raw, part_id: raw.part_id ?? `local-${data.seq ?? Date.now()}` } as Part
         setMessages((prev) =>
           (prev ?? []).map((m) =>
-            m.id === mid ? { ...m, parts: [...m.parts.filter((p) => p.part_id !== part.part_id), { kind: 'text', ...part } as Part] } : m,
+            m.id === mid
+              ? { ...m, parts: [...m.parts.filter((p) => p.part_id !== part.part_id), part] }
+              : m,
           ),
         )
         break
@@ -188,31 +192,33 @@ export default function WorkbenchPage() {
         break
       }
       case 'part_updated': {
-        const { part_id, ...rest } = data
-        setPart(mid, part_id, (p) => ({ ...p, ...rest }))
+        const patch = data.patch ?? data
+        const { part_id, ...rest } = patch
+        setPart(mid, data.part_id ?? part_id, (p) => ({ ...p, ...rest }))
         break
       }
       case 'tool_call': {
         const pid = data.part_id ?? `tool-${data.seq}`
+        const datum = { tool: data.tool, args: data.args, result_summary: data.result_summary }
         setMessages((prev) =>
-          (prev ?? []).map((m) =>
-            m.id === mid && !m.parts.some((p) => p.part_id === pid)
-              ? { ...m, parts: [...m.parts, { part_id: pid, kind: 'tool_call', data } as Part] }
-              : m,
-          ),
+          (prev ?? []).map((m) => {
+            if (m.id !== mid) return m
+            const existing = m.parts.find((p) => p.part_id === pid)
+            if (existing) return { ...m, parts: m.parts.map((p) => (p.part_id === pid ? { ...p, kind: 'tool_call' as const, data: datum } : p)) }
+            return { ...m, parts: [...m.parts, { part_id: pid, kind: 'tool_call', data: datum } as Part] }
+          }),
         )
-        setPart(mid, pid, (p) => ({ ...p, kind: 'tool_call' as const, data }))
         break
       }
       case 'approval_required': {
-        const pid = data.part_id ?? `approval-${data.approval_id}`
-        setMessages((prev) =>
-          (prev ?? []).map((m) =>
-            m.id === mid && !m.parts.some((p) => p.part_id === pid)
-              ? { ...m, parts: [...m.parts, { part_id: pid, kind: 'approval', status: 'pending', data } as Part] }
-              : m,
-          ),
-        )
+        // pending approval card is rendered from the part_created event that carries
+        // the canonical part_id; this signal only refreshes messages if it is missing.
+        setMessages((prev) => {
+          const msg = (prev ?? []).find((m) => m.id === mid)
+          const hasCard = msg?.parts.some((p) => p.kind === 'approval' && (p.data as any)?.approval_id === data.approval_id)
+          if (!hasCard) void loadMessages()
+          return prev
+        })
         break
       }
       case 'run_finished': {
@@ -221,6 +227,7 @@ export default function WorkbenchPage() {
         else if (data.status === 'failed') toast.error(data.error ? `生成失败：${data.error}` : '生成失败')
         else if (data.status === 'cancelled') toast.info('已停止生成')
         setMessages((prev) => (prev ?? []).map((m) => (m.id === mid ? { ...m, status: data.status, error: data.error ?? null } : m)))
+        void loadMessages()
         setRun(null)
         setStopping(false)
         setStartedAt(null)
@@ -230,7 +237,7 @@ export default function WorkbenchPage() {
       default:
         break
     }
-  }, [scrollToBottom])
+  }, [scrollToBottom, loadMessages])
 
   const send = useCallback(
     async (text: string, opts: { templateId?: string; resendMessageId?: string } = {}) => {

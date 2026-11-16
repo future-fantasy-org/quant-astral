@@ -234,8 +234,6 @@ def tool_run_backtest(ctx: RunCtx, args: dict) -> dict:
     if not isinstance(sub, dict) or not sub.get("run_id"):
         return {"ok": False, "summary": f"research 提交回测失败：{sub}"}
     engine_run_id = sub["run_id"]
-    ctx.card("card/run", {"run_type": "backtest", "run_id": engine_run_id, "strategy_id": sid,
-                          "status": "queued", "entry": f"/history?run_id={engine_run_id}"})
     result = _poll_research_run(ctx, P + f"/strategy-runs/{engine_run_id}")
     m = result.get("metrics") or {}
     ctx.card("card/run_result", {"run_type": "backtest", "run_id": engine_run_id, "strategy_id": sid,
@@ -287,8 +285,6 @@ def tool_run_factor_analysis(ctx: RunCtx, args: dict) -> dict:
     if not isinstance(sub, dict) or not sub.get("run_id"):
         return {"ok": False, "summary": f"research 提交因子分析失败：{sub}"}
     engine_run_id = sub["run_id"]
-    ctx.card("card/run", {"run_type": "factor_analysis", "run_id": engine_run_id, "factor_id": fid,
-                          "status": "queued", "entry": f"/history?run_id={engine_run_id}"})
     result = _poll_research_run(ctx, P + f"/factor-runs/{engine_run_id}")
     if result.get("status") != "succeeded":
         return {"ok": False, "run_id": engine_run_id, "summary": f"因子分析失败：{result.get('error')}"}
@@ -368,14 +364,16 @@ TOOLS: dict[str, Callable[[RunCtx, dict], dict]] = {
 
 def call_tool(ctx: RunCtx, tool: str, args: dict) -> dict:
     part_id = ctx.activity(tool, args)
-    cs.emit(ctx.run_id, "tool_call", {"tool": tool, "args": args, "result_summary": None})
     try:
         result = TOOLS[tool](ctx, args) or {}
         summary = str(result.get("summary") or json.dumps(result, ensure_ascii=False)[:300])
     except ApiError as e:
         result, summary = {"ok": False, "error": e.message}, f"工具执行失败：{e.message}"
     ctx.activity_done(part_id, tool, args, summary, ok=bool(result.get("ok", True)))
-    cs.emit(ctx.run_id, "tool_call", {"tool": tool, "args": args, "result_summary": summary})
+    # one event per tool call: the activity part is created above; this event carries
+    # the args + result summary and is merged by part_id on the client (no duplicate rows).
+    cs.emit(ctx.run_id, "tool_call", {"tool": tool, "args": args, "result_summary": summary,
+                                      "part_id": part_id})
     return result
 
 
@@ -443,22 +441,20 @@ def _user_prompt(ctx: RunCtx) -> str:
 
 
 def _pre_resolve_symbols(ctx: RunCtx) -> Optional[str]:
-    """Before generation: resolve bare 6-digit codes / unknown Chinese names mentioned by
-    the user via resolve_symbol (emits a tool_call part) and return context to inject."""
+    """Silently resolve bare 6-digit A-share codes mentioned by the user and inject the
+    result into the LLM context. No tool_call parts are emitted for speculative lookups —
+    Chinese names are resolved by the LLM itself via the resolve_symbol tool."""
     text = ctx.input or ""
-    queries: list[str] = []
-    for code in extract_code_tokens(text):
-        if not any(i["symbol"] == code for i in INSTRUMENTS):
-            queries.append(code)
-    for run in extract_cjk_candidates(text, max_runs=2):
-        if not any(inst.get("name", "") in run for inst in INSTRUMENTS):
-            queries.append(run)
+    queries = [c for c in extract_code_tokens(text) if not any(i["symbol"] == c for i in INSTRUMENTS)]
     snippets = []
-    for q in queries[:3]:
-        result = call_tool(ctx, "resolve_symbol", {"name_or_code": q})
+    for q in queries[:2]:
+        try:
+            result = TOOLS["resolve_symbol"](ctx, {"name_or_code": q})
+        except ApiError:
+            continue
         if result.get("resolved"):
-            snippets.append(result["summary"])
-    return "\n".join(f"[标的解析] {s}" for s in snippets) or None
+            snippets.append(str(result.get("summary") or ""))
+    return "\n".join(f"[标的解析] {s}" for s in snippets if s) or None
 
 
 def llm_flow(ctx: RunCtx) -> str:

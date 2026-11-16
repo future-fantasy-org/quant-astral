@@ -87,12 +87,11 @@ def reconstruct_events(run_id: str) -> list[dict]:
     for m in msgs:
         for part in _uj(m["parts"], []) or []:
             add("part_created", {"message_id": m["id"], "part": part})
-            if part.get("kind") == "text" and part.get("content"):
-                add("part_appended", {"message_id": m["id"], "part_id": part.get("part_id"), "delta": part.get("content", "")})
             if part.get("kind") == "activity":
                 add("tool_call", {"tool": (part.get("data") or {}).get("tool"),
                                   "args": (part.get("data") or {}).get("args"),
-                                  "result_summary": (part.get("data") or {}).get("result_summary")})
+                                  "result_summary": (part.get("data") or {}).get("result_summary"),
+                                  "part_id": part.get("part_id")})
     for a in db.all("SELECT * FROM approvals WHERE run_id=?", (run_id,)):
         add("approval_required", {"approval_id": a["id"], "action": a["kind"], "target": a["kind"], "summary": a["summary"]})
     if row["status"] in TERMINAL:
@@ -145,10 +144,10 @@ def _refresh_content(message_id: str) -> str:
 
 def add_part(run_id: str, message_id: str, kind: str, type_: str, status: str = "done",
              content: str = "", data: Optional[dict] = None) -> dict:
-    seq = emit(run_id, "part_created", {"message_id": message_id, "part": {
-        "part_id": None, "kind": kind, "type": type_, "status": status, "content": content, "data": data}})
     part = {"part_id": _new_part_id(), "kind": kind, "type": type_, "status": status,
-            "content": content, "data": data, "seq_start": seq, "seq_end": seq}
+            "content": content, "data": data, "seq_start": None, "seq_end": None}
+    seq = emit(run_id, "part_created", {"message_id": message_id, "part": part})
+    part["seq_start"] = part["seq_end"] = seq
     m = _load_message(message_id)
     parts = _uj(m["parts"], []) or []
     parts.append(part)
