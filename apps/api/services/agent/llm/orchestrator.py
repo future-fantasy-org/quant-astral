@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from typing import Callable, Optional
 
@@ -423,7 +424,9 @@ def _system_prompt() -> str:
 规则：
 1. 生成策略/因子时必须写出完整可运行代码（符合上述规范），先用 validate_code 校验再创建也可以（直接创建也会自动校验）。
 2. 工具结果会以 JSON 回传给你，根据结果决定下一步；任务完成后用 reply 收尾。
-3. 回复使用中文，简洁专业。"""
+3. 回复使用中文，简洁专业。
+4. 【禁止口头确认】不要用回复文本向用户请求"是否创建/是否运行/请确认"——所有需要确认的副作用操作直接调用对应工具，平台会自动弹出审批卡让用户批准或拒绝。只要用户的原始请求里表达了意图（如"写一个…策略""并回测"），就应当依次调用工具完成全流程，不得中断等待口头确认。
+5. 用户消息只包含补充信息或澄清回答时，结合上下文继续执行原任务。"""
 
 
 def _user_prompt(ctx: RunCtx) -> str:
@@ -457,6 +460,18 @@ def _pre_resolve_symbols(ctx: RunCtx) -> Optional[str]:
     return "\n".join(f"[标的解析] {s}" for s in snippets if s) or None
 
 
+_CONFIRM_RE = re.compile(r"是否(创建|运行|回测|执行|确认)|请确认|请批准|要不要|等你确认|等待确认|确认后")
+
+
+def _flow_called_tool(ctx: RunCtx) -> bool:
+    """True if this run already emitted at least one activity/tool part."""
+    try:
+        parts = cs._uj(cs._load_message(ctx.message_id)["parts"], []) or []
+    except Exception:
+        return False
+    return any(p.get("kind") in ("activity", "tool_call") for p in parts)
+
+
 def llm_flow(ctx: RunCtx) -> str:
     resolved = _pre_resolve_symbols(ctx)
     user_msg = _user_prompt(ctx)
@@ -474,7 +489,17 @@ def llm_flow(ctx: RunCtx) -> str:
             ctx.text("（模型输出格式异常，已自动切换离线模式处理本次请求）")
             return offline_flow(ctx)
         if obj.get("action") == "reply":
-            ctx.text(str(obj.get("text") or ""))
+            reply_text = str(obj.get("text") or "")
+            # The LLM sometimes asks for verbal confirmation ("请确认是否创建") instead of
+            # calling the side-effect tool — nudge it once to execute via tools; the platform
+            # approval card is the confirmation channel, not chat text.
+            if _CONFIRM_RE.search(reply_text) and not _flow_called_tool(ctx):
+                msgs.append({"role": "assistant", "content": raw})
+                msgs.append({"role": "user", "content": (
+                    "确认。请直接调用相应工具完成用户最初请求（副作用工具会自动弹出审批卡），"
+                    "不要再次口头询问。输出 JSON 工具调用。")})
+                continue
+            ctx.text(reply_text)
             return "succeeded"
         tool = str(obj.get("tool") or "")
         args = obj.get("args") or {}
