@@ -1,20 +1,38 @@
 """market service: akshare adapter (1.20.x API names).
 
-Every call runs in a thread pool with a hard timeout (config.AKSHARE_TIMEOUT)
-and swallows all exceptions — any failure returns None so the caller falls back
-to synthetic data. Nothing here may raise.
+P0 protections (lead task, 2026-11-16):
+- EM circuit breaker: process-wide singleton. After N consecutive rate-limit
+  errors from 东方财富 push2 endpoints, ALL em-sourced calls are skipped for
+  QA_EM_BAN_SECONDS (default 1800) so we stop prolonging the IP ban; after the
+  window a single probe request must succeed before full recovery.
+- Global throttle: every akshare network call goes through one lock with a
+  minimum interval (QA_AKSHARE_MIN_INTERVAL, default 0.4s); rate-limit errors
+  add an extra cooldown before the next network call.
+
+P1: sina fallbacks (stock_zh_a_daily / stock_zh_index_daily / fund_etf_hist_sina)
+keep real data available during an EM ban — still labeled data_source "akshare".
+
+Every call swallows all exceptions — any failure returns None so the caller
+falls back to synthetic data. Nothing here may raise.
 """
 from __future__ import annotations
 
 import logging
+import os
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from qalib.config import AKSHARE_TIMEOUT
 
 logger = logging.getLogger("market.akshare")
+
+EM_BAN_SECONDS = float(os.getenv("QA_EM_BAN_SECONDS", "1800"))
+MIN_INTERVAL = float(os.getenv("QA_AKSHARE_MIN_INTERVAL", "0.4"))
+RATE_LIMIT_COOLDOWN = float(os.getenv("QA_AKSHARE_RL_COOLDOWN", "5"))
+BREAKER_THRESHOLD = int(os.getenv("QA_EM_BREAKER_THRESHOLD", "5"))
 
 # 1.20.x renames: old name -> candidate new names (first existing wins)
 _RENAME_FALLBACKS: dict[str, tuple[str, ...]] = {
@@ -25,11 +43,16 @@ _RENAME_FALLBACKS: dict[str, tuple[str, ...]] = {
     "fund_etf_hist_em": ("fund_etf_hist_em", "fund_etf_hist_sina"),
     "stock_info_a_code_name": ("stock_info_a_code_name",),
     "tool_trade_date_hist_sina": ("tool_trade_date_hist_sina", "tool_trade_date_hist"),
+    "stock_zh_a_hist_sina": ("stock_zh_a_hist_sina", "stock_zh_a_daily"),
+    "index_zh_daily_sina": ("index_zh_daily_sina", "stock_zh_index_daily", "index_zh_daily_em"),
+    "stock_zh_a_hist_min_em": ("stock_zh_a_hist_min_em", "stock_zh_a_minute_em"),
+    "stock_zh_a_hist_min_sina": ("stock_zh_a_hist_min_sina", "stock_zh_a_minute"),
+    "index_stock_cons_csindex": ("index_stock_cons_csindex",),
 }
 
 # bar field -> candidate dataframe column names (Chinese em / english sina)
 _COL_NAMES = {
-    "ts": ("日期", "date", "trade_date"),
+    "ts": ("日期", "date", "trade_date", "day"),
     "o": ("开盘", "开盘价", "open"),
     "h": ("最高", "最高价", "high"),
     "l": ("最低", "最低价", "low"),
@@ -41,7 +64,94 @@ _COL_NAMES = {
 _POOL = ThreadPoolExecutor(max_workers=4)
 
 
-def _resolve(ak: Any, name: str):
+# ---------------- P0: EM circuit breaker ----------------
+
+def _is_em(name: str) -> bool:
+    return name.endswith("_em") or "_em_" in name
+
+
+def _is_rate_limit(exc: BaseException) -> bool:
+    msg = str(exc)
+    return ("push2" in msg or "限流" in msg or "东方财富" in msg
+            or "东财" in msg or "too many" in msg.lower())
+
+
+class EmBreaker:
+    """Process-wide breaker for 东方财富 push2 endpoints."""
+
+    def __init__(self, threshold: int = BREAKER_THRESHOLD, ban_seconds: float = EM_BAN_SECONDS):
+        self._lock = threading.Lock()
+        self._consecutive = 0
+        self._banned_until = 0.0
+        self._probing = False
+        self.threshold = threshold
+        self.ban_seconds = ban_seconds
+
+    def is_banned(self) -> bool:
+        with self._lock:
+            if time.time() < self._banned_until:
+                return True
+            if self._banned_until and not self._probing:
+                # window expired: allow exactly one probe request
+                self._probing = True
+                logger.info("EM breaker window expired — probing one request")
+            return False
+
+    def record(self, *, ok: bool, rate_limited: bool) -> None:
+        with self._lock:
+            self._probing = False
+            if ok:
+                if self._banned_until:
+                    logger.info("EM breaker recovered")
+                self._consecutive = 0
+                self._banned_until = 0.0
+                return
+            if rate_limited:
+                self._consecutive += 1
+                if self._consecutive >= self.threshold or self._banned_until:
+                    self._banned_until = time.time() + self.ban_seconds
+                    logger.warning(
+                        "EM breaker OPEN: %d consecutive rate-limit errors, "
+                        "banning em sources for %.0fs", self._consecutive, self.ban_seconds)
+            else:
+                # non-rate-limit failure does not extend the ban
+                self._consecutive = 0
+
+    def state(self) -> dict:
+        with self._lock:
+            return {"banned": time.time() < self._banned_until,
+                    "banned_for_s": max(0.0, self._banned_until - time.time()),
+                    "consecutive_rate_limits": self._consecutive}
+
+
+breaker = EmBreaker()
+
+
+# ---------------- P0: global throttle ----------------
+
+class _Throttle:
+    def __init__(self, min_interval: float = MIN_INTERVAL):
+        self._lock = threading.Lock()
+        self._next_ok = 0.0
+        self.min_interval = min_interval
+
+    def wait(self) -> None:
+        with self._lock:
+            now = time.time()
+            wait = self._next_ok - now
+            self._next_ok = max(now, self._next_ok) + self.min_interval
+        if wait > 0:
+            time.sleep(wait)
+
+    def penalize(self, seconds: float) -> None:
+        with self._lock:
+            self._next_ok = max(self._next_ok, time.time() + seconds)
+
+
+throttle = _Throttle()
+
+
+def _resolve(ak: Any, name: str) -> Optional[Callable]:
     for cand in _RENAME_FALLBACKS.get(name, (name,)):
         fn = getattr(ak, cand, None)
         if fn is not None:
@@ -49,8 +159,14 @@ def _resolve(ak: Any, name: str):
     return None
 
 
+def _run_with_timeout(fn: Callable, kwargs: dict, timeout: float) -> Any:
+    """Indirection seam (also monkeypatched in tests). Runs fn in the pool."""
+    fut = _POOL.submit(fn, **kwargs)
+    return fut.result(timeout=timeout)
+
+
 def _call(name: str, timeout: Optional[float] = None, **kwargs) -> Any:
-    """Run an akshare function in the pool with a timeout. Returns df or None."""
+    """Run an akshare function with breaker + throttle + timeout. df or None."""
     try:
         import akshare as ak
     except Exception as exc:  # pragma: no cover - akshare is installed in repo venv
@@ -60,16 +176,30 @@ def _call(name: str, timeout: Optional[float] = None, **kwargs) -> Any:
     if fn is None:
         logger.warning("akshare has no function %s", name)
         return None
-    try:
-        fut = _POOL.submit(fn, **kwargs)
-        return fut.result(timeout=timeout or AKSHARE_TIMEOUT)
-    except Exception as exc:
-        logger.warning("akshare %s(%s) failed: %s", name, kwargs, exc)
+    if _is_em(name) and breaker.is_banned():
+        logger.info("EM breaker open — skipping %s", name)
         return None
+    throttle.wait()
+    try:
+        result = _run_with_timeout(fn, kwargs, timeout or AKSHARE_TIMEOUT)
+    except Exception as exc:
+        rl = _is_rate_limit(exc)
+        breaker.record(ok=False, rate_limited=rl)
+        if rl:
+            throttle.penalize(RATE_LIMIT_COOLDOWN)
+            logger.warning("akshare %s rate-limited: %s", name, str(exc)[:120])
+        else:
+            logger.warning("akshare %s(%s) failed: %s", name, kwargs, exc)
+        return None
+    breaker.record(ok=True, rate_limited=False)
+    return result
 
 
-def _map_bars(df: Any, *, volume_x100: bool = False) -> Optional[list[dict]]:
-    """Map an akshare dataframe to [{ts,o,h,l,c,v,a}], sorted by ts."""
+# ---------------- dataframe mapping ----------------
+
+def _map_bars(df: Any, *, volume_x100: bool = False, estimate_amount: bool = False
+              ) -> Optional[list[dict]]:
+    """Map a daily/minute dataframe to [{ts,o,h,l,c,v,a}]."""
     if df is None or getattr(df, "empty", True):
         return None
     cols = list(df.columns)
@@ -84,17 +214,22 @@ def _map_bars(df: Any, *, volume_x100: bool = False) -> Optional[list[dict]]:
     bars = []
     for _, row in df.iterrows():
         try:
-            ts = str(row[idx["ts"]])[:10]
+            ts = str(row[idx["ts"]])[:19].strip()
             o = float(row[idx["o"]]) if "o" in idx else float(row[idx["c"]])
             h = float(row[idx["h"]]) if "h" in idx else o
             l = float(row[idx["l"]]) if "l" in idx else o
             c = float(row[idx["c"]])
             v = float(row[idx["v"]]) if "v" in idx else 0.0
-            a = float(row[idx["a"]]) if "a" in idx else v * c
-            ts = ts.replace("/", "-").replace("-", "-", 1)
-            # normalize possible YYYYMMDD
-            if len(ts) == 8 and ts.isdigit():
+            if "a" in idx:
+                a = float(row[idx["a"]])
+            elif estimate_amount:
+                a = v * c  # sina daily has no amount — estimate, keep flag upstream
+            else:
+                a = v * c
+            ts = ts.replace("/", "-")
+            if len(ts) == 8 and ts.isdigit():  # YYYYMMDD daily
                 ts = f"{ts[:4]}-{ts[4:6]}-{ts[6:8]}"
+            ts = ts.replace(" ", "T")  # minute bars: 'YYYY-MM-DD HH:MM:SS'
             if volume_x100:
                 v = v * 100  # 手 -> 股
             bars.append({"ts": ts, "o": o, "h": h, "l": l, "c": c,
@@ -105,22 +240,51 @@ def _map_bars(df: Any, *, volume_x100: bool = False) -> Optional[list[dict]]:
     return bars or None
 
 
+def _clip(bars: list[dict], start: Optional[date], end: Optional[date]) -> list[dict]:
+    if start:
+        bars = [b for b in bars if b["ts"] >= start.isoformat()]
+    if end:
+        bars = [b for b in bars if b["ts"] <= end.isoformat() + "T23:59:59"]
+    return bars
+
+
 def _ymd(d: date) -> str:
     return d.strftime("%Y%m%d")
 
 
-# ---------------- public adapter functions ----------------
+def _sina_symbol(symbol: str) -> str:
+    """'600519.SH' -> 'sh600519'; '000001.SZ' -> 'sz000001'."""
+    code = symbol.split(".")[0] if "." in symbol else symbol
+    return ("sz" if symbol.endswith(".SZ") else "sh") + code
 
-def stock_daily(code6: str, start: date, end: date) -> Optional[list[dict]]:
+
+# ---------------- public adapter functions (daily) ----------------
+
+def stock_daily(symbol: str, start: date, end: date) -> Optional[list[dict]]:
+    """symbol like '600519.SH'. EM first (bare code), sina fallback (sh600519, qfq).
+    data stays 'akshare' either way."""
+    code6 = symbol.split(".")[0]
     df = _call("stock_zh_a_hist_em", symbol=code6, period="daily",
                start_date=_ymd(start), end_date=_ymd(end), adjust="qfq")
-    return _map_bars(df, volume_x100=True)
+    bars = _map_bars(df, volume_x100=True)
+    if bars:
+        return bars
+    df = _call("stock_zh_a_hist_sina", symbol=_sina_symbol(symbol), start_date="20100101",
+               end_date=_ymd(end), adjust="qfq")
+    bars = _map_bars(df, estimate_amount=True)
+    return _clip(bars, start, end) if bars else None
 
 
-def etf_daily(code6: str, start: date, end: date) -> Optional[list[dict]]:
+def etf_daily(symbol: str, start: date, end: date) -> Optional[list[dict]]:
+    code6 = symbol.split(".")[0]
     df = _call("fund_etf_hist_em", symbol=code6, period="daily",
                start_date=_ymd(start), end_date=_ymd(end), adjust="qfq")
-    return _map_bars(df, volume_x100=True)
+    bars = _map_bars(df, volume_x100=True)
+    if bars:
+        return bars
+    df = _call("fund_etf_hist_sina", symbol=_sina_symbol(symbol))
+    bars = _map_bars(df, estimate_amount=True)
+    return _clip(bars, start, end) if bars else None
 
 
 def index_daily(symbol: str = "sh000001", start: Optional[date] = None,
@@ -128,12 +292,11 @@ def index_daily(symbol: str = "sh000001", start: Optional[date] = None,
     df = _call("index_zh_daily_em", symbol=symbol)
     bars = _map_bars(df)
     if bars is None:
+        df = _call("index_zh_daily_sina", symbol=symbol)
+        bars = _map_bars(df, estimate_amount=True)
+    if bars is None:
         return None
-    if start:
-        bars = [b for b in bars if b["ts"] >= start.isoformat()]
-    if end:
-        bars = [b for b in bars if b["ts"] <= end.isoformat()]
-    return bars or None
+    return _clip(bars, start, end) or None
 
 
 def futures_daily(dominant_code: str, start: Optional[date] = None,
@@ -143,17 +306,33 @@ def futures_daily(dominant_code: str, start: Optional[date] = None,
         df = _call(fn, symbol=dominant_code)
         bars = _map_bars(df)
         if bars:
-            if start:
-                bars = [b for b in bars if b["ts"] >= start.isoformat()]
-            if end:
-                bars = [b for b in bars if b["ts"] <= end.isoformat()]
+            bars = _clip(bars, start, end)
             if bars:
                 return bars
     return None
 
 
+# ---------------- P2: minute bars ----------------
+
+def minute_bars(symbol: str, period: str = "1") -> Optional[list[dict]]:
+    """Real minute bars for a stock/ETF. period in 1|5|15|30|60.
+
+    EM first ('600519.SH' style symbol); sina fallback ('sh600519' style,
+    periods 1|5|15|30|60). Returns newest-last bars or None.
+    """
+    code = symbol.split(".")[0] if "." in symbol else symbol
+    df = _call("stock_zh_a_hist_min_em", symbol=symbol, period=period)
+    bars = _map_bars(df, estimate_amount=True)
+    if bars:
+        return bars
+    df = _call("stock_zh_a_hist_min_sina", symbol=_sina_symbol(symbol), period=period)
+    return _map_bars(df, estimate_amount=True)
+
+
+# ---------------- lists / calendar / universe ----------------
+
 def stock_list() -> Optional[list[dict]]:
-    """Full A-share code+name list: [{symbol, name}] with bare 6-digit codes."""
+    """Full A-share code+name list: [{code, name}] with bare 6-digit codes."""
     df = _call("stock_info_a_code_name")
     if df is None or getattr(df, "empty", True):
         return None
@@ -186,3 +365,24 @@ def trade_dates() -> Optional[list[str]]:
         except Exception:
             continue
     return sorted(set(out)) or None
+
+
+def hs300_constituents() -> Optional[list[dict]]:
+    """HS300 constituents from 中证指数官网 (not EM — unaffected by push2 bans)."""
+    df = _call("index_stock_cons_csindex", symbol="000300")
+    if df is None or getattr(df, "empty", True):
+        return None
+    cols = list(df.columns)
+    scode = next((c for c in cols if "成分券代码" in str(c)), None) \
+        or next((c for c in ("code", "symbol", "代码") if c in cols), None)
+    sname = next((c for c in cols if "成分券名称" in str(c)), None) \
+        or next((c for c in ("name", "名称") if c in cols), None)
+    if not scode:
+        return None
+    out = []
+    for _, row in df.iterrows():
+        try:
+            out.append({"code": str(row[scode]).zfill(6), "name": str(row[sname]) if sname else ""})
+        except Exception:
+            continue
+    return out or None

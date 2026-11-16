@@ -225,7 +225,7 @@ def submit_factor_analysis(user: dict, factor_id: str, override: Optional[dict],
         wallet_charge(user["id"], COST_FACTOR_ANALYSIS, "因子分析")
     existing = uj(fac["parameters"], dict(DEFAULT_ANALYSIS))
     analysis = {**DEFAULT_ANALYSIS, **existing, **(override or {})}
-    symbols = _factor_symbols(fac["market"])
+    symbols = _factor_symbols(fac["market"], analysis.get("stock_pool"))
     run_id = new_id("fa")
     params = {"market": fac["market"], "code_type": fac["code_type"], "analysis": analysis, "__code": fac["code"]}
     with db.tx() as conn:
@@ -243,9 +243,23 @@ def submit_factor_analysis(user: dict, factor_id: str, override: Optional[dict],
     return {"run_id": run_id, "status": "queued", "params": {k: v2 for k, v2 in params.items() if k != "__code"}}
 
 
-def _factor_symbols(market_name: str) -> list[str]:
-    """Bounded sample pool for factor analysis (research demo universe; full-universe analysis
-    would require a precomputed factor matrix in the market service — out of scope for v3)."""
+def _factor_symbols(market_name: str, pool: Optional[str] = None) -> list[str]:
+    """Bounded sample pool for factor analysis.
+
+    pool=沪深300 → bounded universe from the market service
+    (GET /int/universe?pool=hs300&limit=50); on RPC failure or an empty reply fall back
+    to the demo pool without raising. Other values (全市场/中证500/None) keep the bounded
+    demo pool to avoid full-market fetch latency.
+    """
+    if market_name != "futures" and pool == "沪深300":
+        try:
+            data = market.get("/int/universe", params={"pool": "hs300", "limit": 50})
+            items = (data or {}).get("items") if isinstance(data, dict) else data
+            syms = [i.get("symbol") for i in (items or []) if isinstance(i, dict) and i.get("symbol")]
+            if syms:
+                return syms[:50]
+        except RpcError:
+            pass
     return (["RB", "CU", "IF", "AU"] if market_name == "futures"
             else ["600000.SH", "600519.SH", "000001.SZ", "600036.SH", "000858.SZ", "601318.SH",
                   "510300.SH", "510050.SH", "159915.SZ"])

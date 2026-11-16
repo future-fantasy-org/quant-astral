@@ -83,9 +83,11 @@ def _cancel_requested(run_id: str) -> bool:
 
 
 def _fetch_bars(symbols: list[str], start: str, end: str, warmup_days: int) -> dict:
+    # large pools (e.g. HS300 factor universes) cold-fetch slowly under the global
+    # akshare throttle — allow up to 10 minutes; results are cached market-side.
     return market.post("/int/daily-range", {
         "symbols": symbols, "start": start, "end": end, "warmup_days": warmup_days,
-    })
+    }, timeout=600.0)
 
 
 def _run_job(job: dict) -> None:

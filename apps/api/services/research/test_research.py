@@ -48,10 +48,19 @@ def handle_bar(ctx, data):
 
 
 class FakeMarket:
+    def __init__(self, hs300_symbols=None):
+        self.hs300_symbols = hs300_symbols  # None => RPC-failure simulation
+
     def get(self, path, params=None, **kw):
         if path == "/int/trading-days":
             days = _trading_days(params.get("start"), params.get("end"))
             return days
+        if path == "/int/universe":
+            if self.hs300_symbols is None:
+                raise runs_service.RpcError("market down")
+            if not self.hs300_symbols:
+                return {"items": []}
+            return {"items": [{"symbol": s} for s in self.hs300_symbols]}
         if path == "/int/instruments":
             return {"items": [{"symbol": "600519.SH", "asset_type": "stock"},
                               {"symbol": "600036.SH", "asset_type": "stock"}]}
@@ -223,3 +232,32 @@ def test_backtest_via_execution_callback(client, h):
     r = client.post(f"{P}/int/notify", headers=INTERNAL,
                     json={"user_id": uid, "title": "t", "content": "c", "type": "task"})
     assert r.status_code == 200
+
+
+def test_factor_analysis_hs300_pool(client, h):
+    """stock_pool=沪深300 pulls a 50-symbol universe from market /int/universe."""
+    exec_fake = FakeExecution()
+    saved_market = runs_service.market
+    runs_service.execution = exec_fake
+    runs_service.market = FakeMarket(hs300_symbols=[f"6{i:05d}.SH" for i in range(80)])
+    try:
+        r = client.post(f"{P}/factor", headers=h,
+                        json={"name": "池因子", "market": "stock", "code_type": "formula",
+                              "code": "rank(close / delay(close, 5))"})
+        assert r.status_code == 201, r.text
+        fid = r.json()["data"]["id"]
+        r = client.post(f"{P}/factor/run-analysis/{fid}", headers=h,
+                        json={"stock_pool": "沪深300"})
+        assert r.status_code == 201, r.text
+        job = exec_fake.jobs[-1]
+        assert job["kind"] == "factor"
+        assert len(job["symbols"]) == 50 and job["symbols"][0] == "600000.SH"
+
+        # RPC failure / empty universe falls back to the demo pool, no error
+        runs_service.market = FakeMarket(hs300_symbols=None)
+        r = client.post(f"{P}/factor/run-analysis/{fid}", headers=h,
+                        json={"stock_pool": "沪深300"})
+        assert r.status_code == 201
+        assert len(exec_fake.jobs[-1]["symbols"]) == 9
+    finally:
+        runs_service.market = saved_market

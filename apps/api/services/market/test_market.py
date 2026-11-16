@@ -257,7 +257,226 @@ def test_healthz():
     assert r.status_code == 200 and r.json()["service"] == "market"
 
 
-# ---------------- real akshare (opt-in) ----------------
+# ---------------- P0: EM circuit breaker ----------------
+
+class _NoThrottle:
+    def wait(self):
+        pass
+
+    def penalize(self, seconds):
+        pass
+
+
+def test_em_breaker_opens_and_skips_em(monkeypatch):
+    calls = {"n": 0}
+
+    def fake_run(fn, kwargs, timeout):
+        calls["n"] += 1
+        raise RuntimeError("东方财富 push2 行情服务器断开了连接，通常是短时间内请求过多，限流")
+
+    monkeypatch.setattr(adapter, "_run_with_timeout", fake_run)
+    monkeypatch.setattr(adapter, "throttle", _NoThrottle())
+    br = adapter.EmBreaker(threshold=3, ban_seconds=60)
+    monkeypatch.setattr(adapter, "breaker", br)
+
+    for _ in range(3):
+        assert adapter._call("stock_zh_a_hist_em", symbol="600519") is None
+    assert calls["n"] == 3
+    assert br.state()["banned"] is True
+
+    # banned: em calls must not reach the network at all
+    for _ in range(5):
+        assert adapter._call("stock_zh_a_hist_em", symbol="600519") is None
+        assert adapter._call("index_zh_daily_em", symbol="sh000001") is None
+    assert calls["n"] == 3  # no new attempts
+
+
+def test_em_breaker_probe_recovery(monkeypatch):
+    calls = {"n": 0}
+
+    def fake_run(fn, kwargs, timeout):
+        calls["n"] += 1
+        if calls["n"] <= 2:
+            raise RuntimeError("push2 限流")
+        return None  # probe succeeds afterwards
+
+    monkeypatch.setattr(adapter, "_run_with_timeout", fake_run)
+    monkeypatch.setattr(adapter, "throttle", _NoThrottle())
+    br = adapter.EmBreaker(threshold=2, ban_seconds=0.05)
+    monkeypatch.setattr(adapter, "breaker", br)
+
+    assert adapter._call("stock_zh_a_hist_em", symbol="x") is None
+    assert adapter._call("stock_zh_a_hist_em", symbol="x") is None
+    assert br.state()["banned"] is True
+    import time as _t
+    _t.sleep(0.1)  # window expires
+    assert adapter._call("stock_zh_a_hist_em", symbol="x") is None  # probe allowed
+    assert br.state()["banned"] is False
+    assert br.state()["consecutive_rate_limits"] == 0
+
+
+def test_breaker_ignores_non_ratelimit_errors(monkeypatch):
+    def fake_run(fn, kwargs, timeout):
+        raise RuntimeError("connection refused")
+
+    monkeypatch.setattr(adapter, "_run_with_timeout", fake_run)
+    monkeypatch.setattr(adapter, "throttle", _NoThrottle())
+    br = adapter.EmBreaker(threshold=2, ban_seconds=60)
+    monkeypatch.setattr(adapter, "breaker", br)
+    for _ in range(6):
+        adapter._call("stock_zh_a_hist_em", symbol="x")
+    assert br.state()["banned"] is False  # never opens on ordinary failures
+
+
+# ---------------- P1: sina fallback ----------------
+
+@pytest.fixture()
+def _pd():
+    import pandas as pd
+    return pd
+
+
+def test_stock_daily_sina_fallback(monkeypatch, _pd):
+    calls = []
+
+    def fake_call(name, timeout=None, **kw):
+        calls.append(name)
+        if name == "stock_zh_a_hist_em":
+            return None  # EM dead / breaker open
+        if name == "stock_zh_a_hist_sina":
+            return _pd.DataFrame({
+                "day": ["2024-01-02", "2024-01-03", "2024-01-04"],
+                "open": [10.0, 10.5, 10.8], "high": [10.6, 10.9, 11.0],
+                "low": [9.9, 10.3, 10.7], "close": [10.5, 10.8, 10.9],
+                "volume": [1_000_000, 1_100_000, 900_000],
+            })
+        return None
+
+    monkeypatch.setattr(adapter, "_call", fake_call)
+    from datetime import date
+    bars = adapter.stock_daily("600519.SH", date(2024, 1, 1), date(2024, 1, 31))
+    assert bars and len(bars) == 3
+    assert bars[0]["ts"] == "2024-01-02"
+    assert bars[0]["v"] == 1_000_000  # sina volume already in shares: no x100
+    assert "stock_zh_a_hist_sina" in calls
+
+
+def test_sina_fallback_marks_akshare_in_daily_range(monkeypatch, _pd):
+    monkeypatch.setattr(config, "DATA_SOURCE", "auto")
+
+    def fake_call(name, timeout=None, **kw):
+        if name == "stock_zh_a_hist_sina":
+            return _pd.DataFrame({
+                "day": ["2024-01-02", "2024-01-03", "2024-01-04", "2024-01-05"],
+                "open": [10, 10, 10, 10], "high": [11, 11, 11, 11],
+                "low": [9, 9, 9, 9], "close": [10, 10, 10, 10],
+                "volume": [1000, 1000, 1000, 1000],
+            })
+        return None  # all em endpoints dead
+
+    monkeypatch.setattr(adapter, "_call", fake_call)
+    r = client.post("/int/daily-range", headers=INT_HEADERS, json={
+        "symbols": ["600519.SH"], "start": "2024-01-01", "end": "2024-01-31"})
+    assert r.status_code == 200
+    data = r.json()["data"]
+    assert data["per_symbol_source"]["600519.SH"] == "akshare"  # sina is real data too
+    assert data["data_source"] == "akshare"
+    assert len(data["data"]["600519.SH"]) == 4
+
+
+def test_index_and_etf_sina_fallback_called(monkeypatch, _pd):
+    calls = []
+
+    def fake_call(name, timeout=None, **kw):
+        calls.append(name)
+        if name in ("index_zh_daily_sina", "fund_etf_hist_sina"):
+            return _pd.DataFrame({
+                "date": ["2024-01-02"], "open": [4.0], "high": [4.1],
+                "low": [3.9], "close": [4.0], "volume": [50000],
+            })
+        return None
+
+    monkeypatch.setattr(adapter, "_call", fake_call)
+    from datetime import date
+    assert adapter.index_daily("sh000001", date(2024, 1, 1), date(2024, 1, 31))
+    assert adapter.etf_daily("510300.SH", date(2024, 1, 1), date(2024, 1, 31))
+    assert "index_zh_daily_sina" in calls and "fund_etf_hist_sina" in calls
+
+
+# ---------------- P2: minute real data fallback ----------------
+
+def test_minute_real_em_then_sina(monkeypatch, _pd):
+    calls = []
+
+    def fake_call(name, timeout=None, **kw):
+        calls.append(name)
+        if name == "stock_zh_a_hist_min_em":
+            return None
+        if name == "stock_zh_a_hist_min_sina":
+            return _pd.DataFrame({
+                "day": ["2024-01-02 09:35:00", "2024-01-02 09:40:00"],
+                "open": [10, 10], "high": [10.2, 10.2], "low": [9.9, 9.9],
+                "close": [10.1, 10.1], "volume": [1000, 1200],
+            })
+        return None
+
+    monkeypatch.setattr(adapter, "_call", fake_call)
+    bars = adapter.minute_bars("600519.SH", "5")
+    assert bars and bars[0]["ts"] == "2024-01-02T09:35:00"
+    assert calls == ["stock_zh_a_hist_min_em", "stock_zh_a_hist_min_sina"]
+
+
+def test_klines_minute_falls_back_to_synthetic(monkeypatch):
+    monkeypatch.setattr(config, "DATA_SOURCE", "auto")
+    _kill_akshare(monkeypatch)
+    r = client.get(f"{config.API_PREFIX}/market/klines", headers=USER_HEADERS,
+                   params={"symbol": "600519.SH", "period": "5m", "limit": 10})
+    data = r.json()["data"]
+    assert data["bars"] and data["data_source"] == "synthetic"
+
+
+def test_intraday_falls_back_to_synthetic(monkeypatch):
+    monkeypatch.setattr(config, "DATA_SOURCE", "auto")
+    _kill_akshare(monkeypatch)
+    r = client.get(f"{config.API_PREFIX}/market/intraday", headers=USER_HEADERS,
+                   params={"symbol": "600519.SH"})
+    data = r.json()["data"]
+    assert len(data["bars"]) == 240 and data["data_source"] == "synthetic"
+
+
+# ---------------- P3: universe ----------------
+
+def test_universe_csindex(monkeypatch):
+    monkeypatch.setattr(config, "DATA_SOURCE", "auto")
+    monkeypatch.setattr(adapter, "hs300_constituents",
+                        lambda: [{"code": "600519", "name": "贵州茅台"},
+                                 {"code": "000858", "name": "五粮液"},
+                                 {"code": "300750", "name": "宁德时代"}])
+    r = client.get("/int/universe", headers=INT_HEADERS, params={"pool": "hs300", "limit": 2})
+    data = r.json()["data"]
+    assert data["fallback"] is False and data["data_source"] == "akshare"
+    assert data["items"] == [{"symbol": "600519.SH", "name": "贵州茅台"},
+                             {"symbol": "000858.SZ", "name": "五粮液"}]
+
+
+def test_universe_fallback_builtin(monkeypatch):
+    monkeypatch.setattr(config, "DATA_SOURCE", "auto")
+    monkeypatch.setattr(adapter, "hs300_constituents", lambda: None)
+    r = client.get("/int/universe", headers=INT_HEADERS, params={"pool": "hs300", "limit": 50})
+    data = r.json()["data"]
+    assert data["fallback"] is True and data["items"]
+    assert all(i["symbol"].endswith((".SH", ".SZ")) for i in data["items"])
+
+
+def test_universe_bad_pool(monkeypatch):
+    r = client.get("/int/universe", headers=INT_HEADERS, params={"pool": "zz500"})
+    assert r.json()["code"] == 40001
+
+
+def test_healthz_em_breaker_state():
+    r = client.get("/healthz")
+    assert "em_breaker" in r.json()
+
 
 @pytest.mark.akshare
 def test_real_akshare_stock_daily():

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import bisect
 import logging
+import threading
 from collections import Counter
 from datetime import date, timedelta
 from typing import Optional
@@ -160,34 +161,65 @@ def push_back_warmup(start: date, warmup_days: int) -> date:
 
 # ---------------- real (akshare) daily bars ----------------
 
+_fetch_locks: dict[str, threading.Lock] = {}
+_fetch_locks_guard = threading.Lock()
+
+
+def _symbol_lock(symbol: str) -> threading.Lock:
+    with _fetch_locks_guard:
+        if symbol not in _fetch_locks:
+            _fetch_locks[symbol] = threading.Lock()
+        return _fetch_locks[symbol]
+
+
 def real_daily(symbol: str, start: date, end: date) -> Optional[tuple[list[dict], str]]:
-    """Fetch daily bars via akshare (cache-first). None -> caller falls back to synthetic."""
+    """Fetch daily bars via akshare (cache-first, single-flight per symbol).
+    None -> caller falls back to synthetic."""
     if not _wants_real():
         return None
     cached = cache.get_daily(symbol, start, end)
     if cached is not None:
         return cached
-    atype = classify(symbol)
-    bars = None
-    try:
-        if atype == "stock":
-            bars = adapter.stock_daily(_to_ak_code(symbol), CACHE_START, date.today())
-        elif atype == "etf":
-            bars = adapter.etf_daily(_to_ak_code(symbol), CACHE_START, date.today())
-        elif atype == "index":
-            bars = adapter.index_daily("sh000001", CACHE_START, date.today())
-        elif atype == "futures":
-            bars = adapter.futures_daily(FUTURES_DOMINANT.get(symbol, symbol + "0"),
-                                         CACHE_START, date.today())
-    except Exception as exc:  # adapter must not raise, but belt-and-braces
-        logger.warning("real_daily(%s) unexpected error: %s", symbol, exc)
+    # single-flight: concurrent requests for the same symbol collapse into one pull
+    with _symbol_lock(symbol):
+        cached = cache.get_daily(symbol, start, end)  # re-check after wait
+        if cached is not None:
+            return cached
+        atype = classify(symbol)
         bars = None
-    if not bars:
+        try:
+            if atype == "stock":
+                bars = adapter.stock_daily(symbol, CACHE_START, date.today())
+            elif atype == "etf":
+                bars = adapter.etf_daily(symbol, CACHE_START, date.today())
+            elif atype == "index":
+                bars = adapter.index_daily("sh000001", CACHE_START, date.today())
+            elif atype == "futures":
+                bars = adapter.futures_daily(FUTURES_DOMINANT.get(symbol, symbol + "0"),
+                                             CACHE_START, date.today())
+        except Exception as exc:  # adapter must not raise, but belt-and-braces
+            logger.warning("real_daily(%s) unexpected error: %s", symbol, exc)
+            bars = None
+        if not bars:
+            return None
+        cache.save_daily(symbol, bars, "akshare")
+        lo, hi = start.isoformat(), end.isoformat()
+        clipped = [b for b in bars if lo <= b["ts"] <= hi]
+        return (clipped, "akshare") if clipped else None
+
+
+def real_minute(symbol: str, period: str) -> Optional[tuple[list[dict], str]]:
+    """Real minute bars for stocks/ETFs (EM, sina fallback). Futures stay synthetic."""
+    if not _wants_real():
         return None
-    cache.save_daily(symbol, bars, "akshare")
-    lo, hi = start.isoformat(), end.isoformat()
-    clipped = [b for b in bars if lo <= b["ts"] <= hi]
-    return (clipped, "akshare") if clipped else None
+    if market_of(symbol) != "stock" or classify(symbol) not in ("stock", "etf"):
+        return None
+    try:
+        bars = adapter.minute_bars(symbol, period)
+    except Exception as exc:
+        logger.warning("real_minute(%s) failed: %s", symbol, exc)
+        bars = None
+    return (bars, "akshare") if bars else None
 
 
 def _ensure_synthetic(symbol: str, seed_from_real: bool = True) -> None:
@@ -232,7 +264,8 @@ def _require_symbol(symbol: str, market: Optional[str]) -> str:
 
 @app.get("/healthz")
 def healthz() -> dict:
-    return {"status": "ok", "service": "market", "data_source": _mode()}
+    return {"status": "ok", "service": "market", "data_source": _mode(),
+            "em_breaker": adapter.breaker.state()}
 
 
 # ---------------- external routes (full gateway path + bare alias) ----------------
@@ -288,18 +321,43 @@ def ext_snapshot(request: Request, market: Optional[str] = None, symbol: str = "
     raise ApiError(CODE_DATA_INSUFFICIENT, f"{symbol} 无行情数据")
 
 
+def _last_day_only(bars: list[dict]) -> list[dict]:
+    """akshare minute endpoints return several recent days; keep the latest day."""
+    if not bars:
+        return bars
+    last_day = bars[-1]["ts"][:10]
+    return [b for b in bars if b["ts"].startswith(last_day)]
+
+
 def ext_intraday(request: Request, market: Optional[str] = None, symbol: str = ""):
     current_user(request)
     symbol = _require_symbol(symbol, market)
-    _ensure_synthetic(symbol)
-    bars = syn.minute(symbol)
+    src = "synthetic"
+    bars: Optional[list[dict]] = None
+    got = real_minute(symbol, "1")
+    if got:
+        bars, src = _last_day_only(got[0]), got[1]
+    if not bars:
+        _ensure_synthetic(symbol)
+        bars = syn.minute(symbol)
     if not bars:
         raise ApiError(CODE_DATA_INSUFFICIENT, f"{symbol} 无行情数据")
-    prev = syn.daily(symbol, count=2)
-    prev_close = prev[0]["c"] if prev else None
+    if src == "synthetic":
+        prev = syn.daily(symbol, count=2)
+        prev_close = prev[0]["c"] if prev else None
+    else:
+        daily = real_daily(symbol, date.today() - timedelta(days=20), date.today())
+        if daily and len(daily[0]) > 1:
+            prev_close = daily[0][-2]["c"]
+        elif daily and daily[0]:
+            prev_close = daily[0][-1]["c"]
+        else:
+            _ensure_synthetic(symbol)
+            pd_ = syn.daily(symbol, count=2)
+            prev_close = pd_[0]["c"] if pd_ else None
     data = {"symbol": symbol, "trading_day": bars[0]["ts"][:10], "prev_close": prev_close,
             "bars": bars}
-    data.update(_meta_source("synthetic"))
+    data.update(_meta_source(src))
     return ok(data)
 
 
@@ -322,8 +380,14 @@ def ext_klines(request: Request, market: Optional[str] = None, symbol: str = "",
     end = _parse_end_date(end_date)
     src = "synthetic"
     if period in _MINUTE_PERIODS:
-        _ensure_synthetic(symbol)
-        out = syn.klines(symbol, period, limit=limit)
+        # real minute bars (stocks/ETFs) with matching akshare period; futures stay synthetic
+        got = real_minute(symbol, {"1m": "1", "5m": "5", "15m": "15", "60m": "60"}[period])
+        if got:
+            bars, src = got
+            out = {"bars": bars[-limit:]}
+        else:
+            _ensure_synthetic(symbol)
+            out = syn.klines(symbol, period, limit=limit)
     else:
         bars, src = daily_with_source(symbol, CACHE_START, end or date.today())
         if not bars:
@@ -357,8 +421,13 @@ def ext_klines_updates(request: Request, market: Optional[str] = None, symbol: s
         raise ApiError(CODE_BAD_PARAM, f"period 必须是 {'|'.join(_PERIODS)}")
     src = "synthetic"
     if period in _MINUTE_PERIODS:
-        _ensure_synthetic(symbol)
-        out = syn.klines(symbol, period, limit=100000)
+        got = real_minute(symbol, {"1m": "1", "5m": "5", "15m": "15", "60m": "60"}[period])
+        if got:
+            out = {"bars": got[0]}
+            src = got[1]
+        else:
+            _ensure_synthetic(symbol)
+            out = syn.klines(symbol, period, limit=100000)
     else:
         bars, src = daily_with_source(symbol, CACHE_START, date.today())
         out = {"bars": bars}
@@ -494,9 +563,46 @@ def int_minute(payload: dict, request: Request):
     symbol = payload.get("symbol") or ""
     if not symbol:
         raise ApiError(CODE_BAD_PARAM, "symbol 必填")
-    _ensure_synthetic(symbol)
-    bars = syn.minute(symbol)
-    return ok({"symbol": symbol, "bars": bars, **_meta_source("synthetic")})
+    got = real_minute(symbol, "1")
+    if got:
+        bars, src = _last_day_only(got[0]), got[1]
+    else:
+        _ensure_synthetic(symbol)
+        bars, src = syn.minute(symbol), "synthetic"
+    return ok({"symbol": symbol, "bars": bars, **_meta_source(src)})
+
+
+@app.get("/int/universe")
+def int_universe(request: Request, pool: str = "hs300", limit: int = 50):
+    """Constituent universe for factor analysis. HS300 from 中证指数官网
+    (csindex — not EM, unaffected by push2 bans), cached per day; falls back to
+    the built-in demo pool with a fallback flag."""
+    require_internal(request)
+    limit = max(1, min(limit, 300))
+    if pool != "hs300":
+        raise ApiError(CODE_BAD_PARAM, f"未知股票池: {pool}（当前支持 hs300）")
+    key, day = f"universe:{pool}", date.today().isoformat()
+    cached = cache.meta_get_json(key)
+    if cached and cached.get("day") == day:
+        items = cached.get("items", [])
+        return ok({"pool": pool, "items": items[:limit], **_meta_source("akshare"),
+                   "fallback": False})
+    try:
+        raw = adapter.hs300_constituents() if _wants_real() else None
+    except Exception as exc:
+        logger.warning("hs300_constituents failed: %s", exc)
+        raw = None
+    if raw:
+        items = [{"symbol": (c["code"] + (".SZ" if c["code"].startswith(("0", "3")) else ".SH")),
+                  "name": c["name"]} for c in raw]
+        cache.meta_set_json(key, {"day": day, "items": items})
+        return ok({"pool": pool, "items": items[:limit], **_meta_source("akshare"),
+                   "fallback": False})
+    # fallback: built-in demo pool (stocks only), clearly flagged
+    demo = [{"symbol": i["symbol"], "name": i["name"]}
+            for i in all_instruments() if i["asset_type"] == "stock"]
+    return ok({"pool": pool, "items": demo[:limit], **_meta_source("synthetic"),
+               "fallback": True, "fallback_reason": "csindex 拉取失败，回落内置演示池"})
 
 
 if __name__ == "__main__":
