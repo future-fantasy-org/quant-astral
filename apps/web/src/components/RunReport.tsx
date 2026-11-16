@@ -5,8 +5,11 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { api, downloadFile } from '@/lib/api'
-import type { EquityPoint, RunProgress, StrategyMetrics, StrategyRunDetail, StrategyRunSummary, Trade } from '@/types/api'
+import type { BacktestParams, EquityPoint, RunProgress, StrategyMetrics, StrategyRunDetail, StrategyRunSummary, Trade } from '@/types/api'
 import { Button } from '@/components/ui/button'
+
+const FREQ_LABEL: Record<string, string> = { '1d': '日线', '1w': '周线', '1M': '月线', '1m': '1分钟', '5m': '5分钟', '15m': '15分钟', '60m': '60分钟' }
+const BENCH_LABEL: Record<string, string> = { SH000001: '上证指数', '000300.SH': '沪深300', SH000300: '沪深300', SH000905: '中证500' }
 import { Input } from '@/components/ui/input'
 import { Table, Td, Th, Tr } from '@/components/ui/table'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -407,6 +410,8 @@ export function RunReport({ title, summary, detail, detailLoading, progress, onR
   const active = isActiveStatus(summary.status)
   const done = summary.status === 'succeeded'
   const m = detail?.metrics ?? null
+  const bp = ((detail?.params as { backtest?: BacktestParams } | undefined)?.backtest
+    ?? (detail?.params as unknown as BacktestParams | undefined)) as BacktestParams | undefined
 
   const benchmarkMetrics = useMemo(() => {
     if (!detail?.equity?.length || !detail.equity.some((p) => p.benchmark != null)) return null
@@ -673,11 +678,11 @@ export function RunReport({ title, summary, detail, detailLoading, progress, onR
                   </thead>
                   <tbody>
                     <tr>
-                      <Td className="tnum">{fmtMoney(Number(detail.params?.init_cash ?? 0))}</Td>
-                      <Td>{String(detail.params?.benchmark ?? '—') || '无'}</Td>
-                      <Td>{String(detail.params?.frequency ?? '日线')}</Td>
-                      <Td className="tnum">{detail.params?.slippage != null ? String(detail.params.slippage) : '—'}</Td>
-                      <Td className="tnum">{detail.params?.fee_rate_multiplier != null ? String(detail.params.fee_rate_multiplier) : '—'}</Td>
+                      <Td className="tnum">{fmtMoney(Number(bp?.init_balance ?? 0))}</Td>
+                      <Td>{BENCH_LABEL[bp?.standard_symbol ?? ''] ?? bp?.standard_symbol ?? '—'}</Td>
+                      <Td>{FREQ_LABEL[bp?.frequency ?? ''] ?? bp?.frequency ?? '日线'}</Td>
+                      <Td className="tnum">{bp?.slippage != null ? String(bp.slippage) : '—'}</Td>
+                      <Td className="tnum">{bp?.commission_rate != null ? `×${bp.commission_rate}` : '—'}</Td>
                     </tr>
                   </tbody>
                 </Table>

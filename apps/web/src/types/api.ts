@@ -142,12 +142,12 @@ export interface StrategyMetrics {
 export interface BacktestParams {
   period_start: string
   period_end: string
-  init_cash: number
-  benchmark?: string
+  init_balance: number
+  standard_symbol?: string
   frequency?: string
   slippage?: number
-  fee_rate_multiplier?: number
-  margin_multiplier?: number
+  commission_rate?: number
+  margin_rate?: number
   [key: string]: unknown
 }
 

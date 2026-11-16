@@ -28,12 +28,12 @@ import { fmtDateTime, fmtDuration, fmtPctPlain, STATUS_LABEL } from '@/lib/forma
 const DEFAULT_PARAMS: BacktestParams = {
   period_start: '2022-01-01',
   period_end: '2024-12-31',
-  init_cash: 1_000_000,
-  benchmark: 'SH000001',
+  init_balance: 1_000_000,
+  standard_symbol: 'SH000001',
   frequency: '1d',
   slippage: 0.001,
-  fee_rate_multiplier: 1,
-  margin_multiplier: 1,
+  commission_rate: 1,
+  margin_rate: 1,
 }
 
 export default function StrategyDetailPage() {
@@ -340,10 +340,10 @@ export default function StrategyDetailPage() {
                 <Input type="date" value={String(draftParams.period_end ?? '')} onChange={(e) => setDraftParams({ ...draftParams, period_end: e.target.value })} />
               </Field>
               <Field label="初始资金（元）">
-                <Input type="number" min={1} value={Number(draftParams.init_cash ?? 0)} onChange={(e) => setDraftParams({ ...draftParams, init_cash: Number(e.target.value) })} />
+                <Input type="number" min={1} value={Number(draftParams.init_balance ?? 0)} onChange={(e) => setDraftParams({ ...draftParams, init_balance: Number(e.target.value) })} />
               </Field>
               <Field label="基准">
-                <Select value={String(draftParams.benchmark ?? 'SH000001')} onChange={(e) => setDraftParams({ ...draftParams, benchmark: e.target.value })}>
+                <Select value={String(draftParams.standard_symbol ?? 'SH000001')} onChange={(e) => setDraftParams({ ...draftParams, standard_symbol: e.target.value })}>
                   <option value="SH000001">上证指数</option>
                   <option value="">无基准</option>
                 </Select>
@@ -357,11 +357,11 @@ export default function StrategyDetailPage() {
                 <Input type="number" step="0.0005" min={0} value={Number(draftParams.slippage ?? 0)} onChange={(e) => setDraftParams({ ...draftParams, slippage: Number(e.target.value) })} />
               </Field>
               <Field label="手续费倍率">
-                <Input type="number" step="0.1" min={0} value={Number(draftParams.fee_rate_multiplier ?? 1)} onChange={(e) => setDraftParams({ ...draftParams, fee_rate_multiplier: Number(e.target.value) })} />
+                <Input type="number" step="0.1" min={0} value={Number(draftParams.commission_rate ?? 1)} onChange={(e) => setDraftParams({ ...draftParams, commission_rate: Number(e.target.value) })} />
               </Field>
               {detail.market === 'futures' && (
                 <Field label="保证金倍率">
-                  <Input type="number" step="0.1" min={0} value={Number(draftParams.margin_multiplier ?? 1)} onChange={(e) => setDraftParams({ ...draftParams, margin_multiplier: Number(e.target.value) })} />
+                  <Input type="number" step="0.1" min={0} value={Number(draftParams.margin_rate ?? 1)} onChange={(e) => setDraftParams({ ...draftParams, margin_rate: Number(e.target.value) })} />
                 </Field>
               )}
             </div>
@@ -677,12 +677,14 @@ function VersionSnapshotDialog({ version, onClose }: { version: VersionSummary |
     ['关联运行', version?.run_id ?? '—'],
   ]
   if (detail) {
+    const vbp = ((detail.params as { backtest?: BacktestParams } | undefined)?.backtest
+      ?? (detail.params as unknown as BacktestParams | undefined)) as BacktestParams
     pairs.push(
-      ['开始日期', String(detail.params?.period_start ?? '—').slice(0, 10)],
-      ['结束日期', String(detail.params?.period_end ?? '—').slice(0, 10)],
-      ['初始资金', String(detail.params?.init_cash ?? '—')],
-      ['基准', String(detail.params?.benchmark ?? '无') || '无'],
-      ['频率', String(detail.params?.frequency ?? '1d')],
+      ['开始日期', String(vbp.period_start ?? '—').slice(0, 10).replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3')],
+      ['结束日期', String(vbp.period_end ?? '—').slice(0, 10).replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3')],
+      ['初始资金', String(vbp.init_balance ?? '—')],
+      ['基准', String(vbp.standard_symbol ?? '无') || '无'],
+      ['频率', String(vbp.frequency ?? '1d')],
     )
   }
   return (
