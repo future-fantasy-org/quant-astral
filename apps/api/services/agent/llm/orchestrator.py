@@ -460,6 +460,32 @@ def _pre_resolve_symbols(ctx: RunCtx) -> Optional[str]:
     return "\n".join(f"[标的解析] {s}" for s in snippets if s) or None
 
 
+_TOOL_ALIASES = {
+    "backtest": "run_backtest", "run_backtesting": "run_backtest",
+    "create_strategy_and_backtest": "create_strategy",
+    "create_strategy_draft": "create_strategy", "strategy": "create_strategy",
+    "create_factor_draft": "create_factor", "factor": "create_factor",
+    "run_factor": "run_factor_analysis", "analyze_factor": "run_factor_analysis",
+    "market": "query_market", "quote": "query_market", "get_market": "query_market",
+    "resolve": "resolve_symbol", "resolve_symbol_tool": "resolve_symbol",
+    "validate": "validate_code", "validate_strategy": "validate_code",
+    "translate": "translate_strategy", "skill": "skill_execute", "run_skill": "skill_execute",
+}
+
+
+def _resolve_tool_name(raw: str) -> str:
+    """Normalize an LLM-emitted tool name: strip whitespace/quotes, unify case,
+    apply aliases, then fuzzy-match against the registry (difflib)."""
+    name = raw.strip().strip('`"\'').strip().lower().replace("-", "_").replace(" ", "_")
+    if name in TOOLS:
+        return name
+    if name in _TOOL_ALIASES:
+        return _TOOL_ALIASES[name]
+    import difflib
+    close = difflib.get_close_matches(name, TOOLS.keys(), n=1, cutoff=0.75)
+    return close[0] if close else raw.strip()
+
+
 _CONFIRM_RE = re.compile(r"是否(创建|运行|回测|执行|确认)|请确认|请批准|要不要|等你确认|等待确认|确认后")
 
 
@@ -479,6 +505,7 @@ def llm_flow(ctx: RunCtx) -> str:
         user_msg += "\n" + resolved
     msgs = [{"role": "system", "content": _system_prompt()},
             {"role": "user", "content": user_msg}]
+    unknown_streak = 0
     for _round in range(8):
         _chk_cancel(ctx.run_id)
         raw = client.chat(msgs)
@@ -501,12 +528,16 @@ def llm_flow(ctx: RunCtx) -> str:
                 continue
             ctx.text(reply_text)
             return "succeeded"
-        tool = str(obj.get("tool") or "")
+        tool = _resolve_tool_name(str(obj.get("tool") or ""))
         args = obj.get("args") or {}
         if tool not in TOOLS:
+            unknown_streak += 1
+            if unknown_streak >= 3:
+                ctx.text("（模型连续调用未知工具，已自动切换离线模式完成本次请求）")
+                return offline_flow(ctx)
             msgs.append({"role": "assistant", "content": raw})
             msgs.append({"role": "user", "content": json.dumps(
-                {"error": f"未知工具 {tool}，可用：{sorted(TOOLS)}"}, ensure_ascii=False)})
+                {"error": f"未知工具 {obj.get('tool')}，可用：{sorted(TOOLS)}。请严格从上述工具中选择并重新输出 JSON。"}, ensure_ascii=False)})
             continue
         result = call_tool(ctx, tool, args)
         msgs.append({"role": "assistant", "content": raw})
