@@ -4,10 +4,13 @@ dist/
 *.sqlite3
 version2/api/.env
 version2/api/.skill_workspaces/
-apps/api/.env
-apps/api/.skill_workspaces/
+version-fable-design/apps/api/.env
+version-fable-design/apps/api/.skill_workspaces/
 .DS_Store
 *.tsbuildinfo
 __pycache__/
 .pytest_cache/
 .coverage
+apps/api/.env
+apps/api/.skill_workspaces/
+node_modules/
