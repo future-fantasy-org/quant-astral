@@ -3,7 +3,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   Bell, Boxes, ChartCandlestick, ChevronLeft, ChevronRight, Cpu,
   FileClock, FlaskConical, History, MoreHorizontal, Pencil, Pin, PinOff, Settings,
-  SlidersHorizontal, Trash2, MessageSquarePlus,
+  SlidersHorizontal, Trash2, MessageSquarePlus, Archive, ArchiveRestore, ChevronDown,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useApp } from '@/store/app'
@@ -58,7 +58,18 @@ function ConversationRow({ conv, collapsed = false }: { conv: Conversation; coll
       toast.error((e as Error).message)
     }
   }
+  const archive = async () => {
+    try {
+      await api.patch(`/chat/conversations/${conv.id}`, { archived: true })
+      toast.success('会话已归档')
+      bumpConvs()
+    } catch (e) {
+      toast.error((e as Error).message)
+    }
+  }
+
   const remove = async () => {
+    if (!window.confirm(`删除会话「${conv.title}」？\n该会话及其消息将被移除，已生成的策略/因子资产保留。`)) return
     try {
       await api.del(`/chat/conversations/${conv.id}`)
       if (active) {
@@ -66,6 +77,7 @@ function ConversationRow({ conv, collapsed = false }: { conv: Conversation; coll
         navigate('/', { replace: true })
       }
       bumpConvs()
+      toast.success('会话已删除')
     } catch (e) {
       toast.error((e as Error).message)
     }
@@ -138,6 +150,9 @@ function ConversationRow({ conv, collapsed = false }: { conv: Conversation; coll
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setRenaming(true)}>
                 <Pencil /> 重命名
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void archive()}>
+                <Archive /> 归档会话
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem className="text-down" onSelect={() => void remove()}>
@@ -244,6 +259,8 @@ export function AppShell() {
   const user = useApp((s) => s.user)
   const [convs, setConvs] = useState<Conversation[] | null>(null)
   const [convError, setConvError] = useState<unknown>(null)
+  const [showArchived, setShowArchived] = useState(false)
+  const [archived, setArchived] = useState<Conversation[] | null>(null)
   const [wallet, setWallet] = useState<Wallet | null>(null)
   const [notifOpen, setNotifOpen] = useState(false)
   const convVersionSub = useApp((s) => s.conversationsVersion)
@@ -270,6 +287,34 @@ export function AppShell() {
     const t = setInterval(() => void refreshSide(), 60_000)
     return () => clearInterval(t)
   }, [refreshSide, convVersionSub])
+
+  useEffect(() => {
+    if (!showArchived) return
+    api.get<Page<Conversation>>('/chat/conversations', { offset: 0, limit: 100, archived: true })
+      .then((p2) => setArchived(p2.items))
+      .catch(() => setArchived([]))
+  }, [showArchived, convVersionSub])
+
+  const restoreConv = async (id: string) => {
+    try {
+      await api.patch(`/chat/conversations/${id}`, { archived: false })
+      useApp.getState().bumpConversations()
+      setShowArchived(true)
+    } catch (e) {
+      toast.error((e as Error).message)
+    }
+  }
+
+  const deleteConvForever = async (c: Conversation) => {
+    if (!window.confirm(`彻底删除会话「${c.title}」？该操作不可恢复。`)) return
+    try {
+      await api.del(`/chat/conversations/${c.id}`)
+      useApp.getState().bumpConversations()
+      setArchived((prev) => (prev ?? []).filter((x) => x.id !== c.id))
+    } catch (e) {
+      toast.error((e as Error).message)
+    }
+  }
 
   const pinned = (convs ?? []).filter((c) => c.pinned)
   const rest = (convs ?? []).filter((c) => !c.pinned)
@@ -339,6 +384,43 @@ export function AppShell() {
                 <ul className="grid gap-0.5">{rest.map((c) => <ConversationRow key={c.id} conv={c} />)}</ul>
               </>
             )}
+            <div className="mt-2 border-t border-line pt-1">
+              <button
+                type="button"
+                className="flex w-full items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs text-muted transition-colors hover:bg-surface-3 hover:text-fg"
+                aria-expanded={showArchived}
+                onClick={() => setShowArchived((v) => !v)}
+              >
+                {showArchived ? <ChevronDown className="size-3.5 rotate-180 transition-transform" /> : <ChevronDown className="size-3.5 transition-transform" />}
+                <Archive className="size-3.5" />
+                已归档会话{archived ? `（${archived.length}）` : ''}
+              </button>
+              {showArchived && (
+                <ul className="grid gap-0.5 py-1">
+                  {archived == null ? (
+                    <li className="px-2.5 py-1.5 text-xs text-muted">加载中…</li>
+                  ) : archived.length === 0 ? (
+                    <li className="px-2.5 py-1.5 text-xs text-muted">暂无归档会话</li>
+                  ) : (
+                    archived.map((c) => (
+                      <li key={c.id} className="group/arc flex items-center gap-1 rounded-md px-1.5 py-1 hover:bg-surface-3">
+                        <span className="min-w-0 flex-1 truncate text-xs text-muted" title={c.title}>{c.title}</span>
+                        <button type="button" aria-label={`恢复会话 ${c.title}`} title="恢复到会话列表"
+                          className="rounded p-1 text-muted opacity-0 transition-opacity hover:text-fg group-hover/arc:opacity-100 focus-visible:opacity-100"
+                          onClick={() => void restoreConv(c.id)}>
+                          <ArchiveRestore className="size-3.5" />
+                        </button>
+                        <button type="button" aria-label={`彻底删除会话 ${c.title}`} title="彻底删除"
+                          className="rounded p-1 text-muted opacity-0 transition-opacity hover:text-down group-hover/arc:opacity-100 focus-visible:opacity-100"
+                          onClick={() => void deleteConvForever(c)}>
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      </li>
+                    ))
+                  )}
+                </ul>
+              )}
+            </div>
           </div>
         )}
         {collapsed && <div className="min-h-0 flex-1 overflow-y-auto" />}
