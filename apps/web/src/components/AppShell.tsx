@@ -138,7 +138,7 @@ function ConversationRow({ conv, collapsed = false }: { conv: Conversation; coll
                 variant="ghost"
                 size="iconSm"
                 aria-label={`会话 ${conv.title} 的更多操作`}
-                className="absolute right-1 opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100"
+                className="absolute right-1 opacity-55 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100"
               >
                 <MoreHorizontal />
               </Button>
