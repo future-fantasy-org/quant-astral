@@ -12,13 +12,20 @@ from qalib.rpc import Rpc, RpcError
 from .. import chat as cs
 from .. import skills as skill_service
 from . import client, offline
-from .templates import INSTRUMENTS, STRATEGY_DOC, STRATEGY_EXAMPLE
+from .templates import (INSTRUMENTS, STRATEGY_DOC, STRATEGY_EXAMPLE,
+                        extract_code_tokens, extract_cjk_candidates, get_instrument)
 
 P = config.API_PREFIX
 
 # service clients (monkeypatch these in tests)
 research_rpc = Rpc(config.svc_url(config.PORT_RESEARCH), timeout=120.0)
 market_rpc = Rpc(config.svc_url(config.PORT_MARKET), timeout=30.0)
+
+# share the (mock-friendly) market client with templates' remote name resolution
+from . import templates as _tpl  # noqa: E402
+_tpl.set_resolver(lambda q: market_rpc.get(
+    config.API_PREFIX + "/market/instruments", params={"q": q, "limit": 5},
+    timeout=5.0).get("items") or [])
 
 
 class Cancelled(Exception):
@@ -310,6 +317,20 @@ def tool_query_market(ctx: RunCtx, args: dict) -> dict:
             "summary": f"{snap.get('name')}（{symbol}）最新 {snap.get('last')}，涨跌 {snap.get('change_pct')}%"}
 
 
+def tool_resolve_symbol(ctx: RunCtx, args: dict) -> dict:
+    q = str(args.get("name_or_code") or "").strip()
+    if not q:
+        return {"ok": False, "resolved": [], "summary": "name_or_code 不能为空"}
+    hits = _rpc_safe(lambda: market_rpc.get(
+        P + "/market/instruments", user=ctx.user, params={"q": q, "limit": 5}, timeout=5.0))
+    items = (hits or {}).get("items") if isinstance(hits, dict) else None
+    if items is None:
+        return {"ok": False, "resolved": [], "summary": f"标的搜索失败：{q}（market 服务不可用）"}
+    resolved = [{"symbol": i.get("symbol"), "name": i.get("name")} for i in items if i.get("symbol")]
+    return {"ok": True, "resolved": resolved,
+            "summary": f"解析「{q}」→ " + (", ".join(f"{h['symbol']} {h['name']}" for h in resolved) if resolved else f"未找到标的「{q}」")}
+
+
 def tool_translate_strategy(ctx: RunCtx, args: dict) -> dict:
     source = args.get("source") or (ctx.translate_ctx or {}).get("code") or ""
     platform = args.get("source_platform") or (ctx.translate_ctx or {}).get("source_platform") or "auto"
@@ -332,6 +353,7 @@ def tool_skill_execute(ctx: RunCtx, args: dict) -> dict:
 
 
 TOOLS: dict[str, Callable[[RunCtx, dict], dict]] = {
+    "resolve_symbol": tool_resolve_symbol,
     "create_strategy": tool_create_strategy,
     "edit_strategy": tool_edit_strategy,
     "validate_code": tool_validate_code,
@@ -360,19 +382,25 @@ def call_tool(ctx: RunCtx, tool: str, args: dict) -> dict:
 # ---------------------------------------------------------------- LLM path
 
 def _instruments_text() -> str:
-    lines = []
-    for i in _instruments():
-        lines.append(f"- {i.get('symbol')} {i.get('name')}（{i.get('market')}/{i.get('asset_type')}）")
-    return "\n".join(lines)
+    """Capability statement + a few examples (NOT a whitelist): full A-share universe
+    is supported; unknown names/codes must go through the resolve_symbol tool."""
+    examples = []
+    for i in _instruments()[:10]:
+        examples.append(f"- {i.get('symbol')} {i.get('name')}（{i.get('market')}/{i.get('asset_type')}）")
+    return "\n".join(examples)
 
 
 def _system_prompt() -> str:
     return f"""你是 QuantAstral 对话式量化研究平台的量化研究 Agent。用户会用中文提出量化研究需求，你通过调用工具完成任务。
 
-可用标的（行情来自 market 服务）：
+支持全部 A 股（代码格式 600xxx.SH / 000xxx.SZ / 300xxx.SZ / 688xxx.SH）、场内 ETF 与期货主连（RB/CU/IF/AU）。
+以下是部分示例标的（不是白名单，任何符合上述格式的 A 股代码都可用）：
 {_instruments_text()}
 
+重要：用户提到股票名称时，若不确定代码，必须先调用 resolve_symbol 工具查询，不要以“不在标的列表中”为由拒绝。
+
 可用工具（每轮输出一个 JSON 对象选择下一步）：
+- resolve_symbol: args={{"name_or_code": "<名称或代码>"}} — 按名称/代码搜索标的，返回候选 [{{symbol,name}}]；不确定代码时先调它
 - create_strategy: args={{"draft": {{"name", "description", "market": "stock|futures", "reference_market": "stock|etf|futures", "code"}}}} — 创建策略（副作用，需审批）
 - edit_strategy: args={{"strategy_id", "code"}} — 修改策略代码（副作用，需审批）
 - validate_code: args={{"code", "market", "reference_market"}} 或 {{"code", "code_type", "market"}} — 校验代码
@@ -414,9 +442,32 @@ def _user_prompt(ctx: RunCtx) -> str:
     return ctx.input + tail
 
 
+def _pre_resolve_symbols(ctx: RunCtx) -> Optional[str]:
+    """Before generation: resolve bare 6-digit codes / unknown Chinese names mentioned by
+    the user via resolve_symbol (emits a tool_call part) and return context to inject."""
+    text = ctx.input or ""
+    queries: list[str] = []
+    for code in extract_code_tokens(text):
+        if not any(i["symbol"] == code for i in INSTRUMENTS):
+            queries.append(code)
+    for run in extract_cjk_candidates(text, max_runs=2):
+        if not any(inst.get("name", "") in run for inst in INSTRUMENTS):
+            queries.append(run)
+    snippets = []
+    for q in queries[:3]:
+        result = call_tool(ctx, "resolve_symbol", {"name_or_code": q})
+        if result.get("resolved"):
+            snippets.append(result["summary"])
+    return "\n".join(f"[标的解析] {s}" for s in snippets) or None
+
+
 def llm_flow(ctx: RunCtx) -> str:
+    resolved = _pre_resolve_symbols(ctx)
+    user_msg = _user_prompt(ctx)
+    if resolved:
+        user_msg += "\n" + resolved
     msgs = [{"role": "system", "content": _system_prompt()},
-            {"role": "user", "content": _user_prompt(ctx)}]
+            {"role": "user", "content": user_msg}]
     for _round in range(8):
         _chk_cancel(ctx.run_id)
         raw = client.chat(msgs)
@@ -493,9 +544,12 @@ def offline_flow(ctx: RunCtx) -> str:
     backtest_kw = any(k in text for k in ("回测", "跑一次", "测一下"))
     if strategy_kw:
         draft = offline.build_strategy_draft(text)
+        note = draft.pop("_note", None)
         result = call_tool(ctx, "create_strategy", {"draft": draft})
         reply = (f"已为你生成策略「{draft['name']}」（{draft['market']}，标的 {draft['symbols']}），"
                  f"代码为双均线交叉实现并通过校验，等待审批入库。{result.get('summary')}")
+        if note:
+            reply = f"⚠️ {note}\n" + reply
         if backtest_kw and result.get("ok"):
             r2 = call_tool(ctx, "run_backtest", {"strategy_id": result.get("strategy_id")})
             reply += f"\n{r2.get('summary')}"

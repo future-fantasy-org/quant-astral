@@ -79,10 +79,17 @@ class FakeMarket:
             return {"symbol": params.get("symbol"), "name": "贵州茅台", "last": 1500.0,
                     "change": 10.0, "change_pct": 0.67, "open": 1490.0}
         if path.endswith("/market/instruments"):
-            return {"items": [
-                {"symbol": "600519.SH", "name": "贵州茅台", "market": "stock", "asset_type": "stock"},
-                {"symbol": "RB", "name": "螺纹钢", "market": "futures", "asset_type": "futures"},
-            ], "total": 2, "has_more": False, "next_offset": None}
+            q = (params or {}).get("q") or ""
+            if q == "中际旭创":
+                items = [{"symbol": "300308.SZ", "name": "中际旭创", "market": "stock", "asset_type": "stock"}]
+            elif q:
+                items = []
+            else:
+                items = [
+                    {"symbol": "600519.SH", "name": "贵州茅台", "market": "stock", "asset_type": "stock"},
+                    {"symbol": "RB", "name": "螺纹钢", "market": "futures", "asset_type": "futures"},
+                ]
+            return {"items": items, "total": len(items), "has_more": False, "next_offset": None}
         raise AssertionError(f"unexpected market call {method} {path}")
 
     def get(self, path, **kw):
@@ -217,6 +224,50 @@ def test_models_templates_and_skills_catalog(client):
     r = tc.get(f"{PREFIX}/quant-skills", headers=AUTH)
     ids = {s["id"] for s in r.json()["data"]["items"]}
     assert {"market_risk_radar", "ma_cross_scan", "rolling_beta", "pair_correlation", "crowding_monitor"} <= ids
+
+
+# ------------------------------------------------------- full A-share symbol support
+
+def _run_offline_until_done(tc, input_text, extra=None):
+    body = {"input": input_text, "approval_mode": "auto"}
+    body.update(extra or {})
+    r = tc.post(f"{PREFIX}/chat/runs", headers=AUTH, json=body)
+    assert r.status_code == 202, r.text
+    cid = r.json()["data"]["conversation_id"]
+    final = _wait(lambda: (lambda m: m if m["status"] in ("done", "failed", "cancelled") else None)(_last(_messages(tc, cid))))
+    assert final and final["status"] == "done", final
+    return final
+
+
+def _strategy_patch_payload(research):
+    return [b for m, p_, b in research.calls if m == "PATCH" and "/strategy/" in p_][-1]
+
+
+def test_offline_resolves_chinese_name_to_full_ashare(client):
+    tc, research, _ = client
+    final = _run_offline_until_done(tc, "帮我写一个中际旭创 双均线策略")
+    patch = _strategy_patch_payload(research)
+    assert "300308.SZ" in patch["code"], patch["code"][:200]
+    card = next(p for p in final["parts"] if p["kind"] == "card" and p["data"].get("asset_type") == "strategy")
+    assert "中际旭创" in card["data"]["name"]
+
+
+def test_offline_accepts_bare_and_suffixed_codes(client):
+    tc, research, _ = client
+    final = _run_offline_until_done(tc, "帮我写一个 300308 双均线策略")
+    assert "300308.SZ" in _strategy_patch_payload(research)["code"]
+    final2 = _run_offline_until_done(tc, "帮我写一个 600036.SH 的均线策略")
+    assert "600036.SH" in _strategy_patch_payload(research)["code"]
+
+
+def test_offline_fallback_when_resolver_fails(client, monkeypatch):
+    tc, research, _ = client
+    from services.agent.llm import templates
+    monkeypatch.setattr(templates, "_RESOLVER", lambda q: (_ for _ in ()).throw(RuntimeError("market down")))
+    final = _run_offline_until_done(tc, "帮我写一个 中际旭创 双均线策略")
+    patch = _strategy_patch_payload(research)
+    assert "600519.SH" in patch["code"]  # fallback default
+    assert "未能解析" in final["content"]  # annotated for the user
 
 
 def _stream(tc, run_id):

@@ -85,16 +85,165 @@ def templates_payload() -> list[dict]:
 
 # ------------------------------------------------------------------ symbol routing
 
+import re as _re
+
+# injectable remote resolver: fn(q) -> [{symbol, name}, ...] (default: market /market/instruments?q=)
+_RESOLVER = None
+
+
+def set_resolver(fn) -> None:
+    global _RESOLVER
+    _RESOLVER = fn
+
+
+def _query_resolver(q: str) -> list[dict]:
+    try:
+        return [h for h in (_RESOLVER(q) or []) if isinstance(h, dict) and h.get("symbol")][:5]
+    except Exception:
+        return []
+
+
+def _default_resolver(q: str) -> list[dict]:
+    """Default resolver via market service (short timeout, empty on failure)."""
+    from qalib import config
+    from qalib.rpc import Rpc, RpcError
+    rpc = Rpc(config.svc_url(config.PORT_MARKET), timeout=5.0)
+    data = rpc.get(config.API_PREFIX + "/market/instruments",
+                   params={"q": q, "limit": 5})
+    return (data or {}).get("items") or []
+
+
+def resolve_remote(q: str) -> list[dict]:
+    """Resolve via injected resolver (tests/orchestrator) or the default market RPC."""
+    if _RESOLVER is not None:
+        return _query_resolver(q)
+    try:
+        return _default_resolver(q)
+    except Exception:
+        return []
+
+
+_CODE_RE = _re.compile(r"\b(\d{6})(?:\.(SH|SZ|sh|sz))?\b")
+_CJK_RUN_RE = _re.compile(r"[\u4e00-\u9fa5]{2,}")
+_GENERIC_WORDS = {
+    "策略", "均线", "双均线", "因子", "回测", "行情", "价格", "帮我", "写一个", "一个", "趋势",
+    "跟踪", "量化", "金叉", "死叉", "转写", "分析", "查询", "查一下", "运行", "技能", "市场",
+    "风险", "雷达", "平台", "代码", "标的", "生成", "创建", "动量", "轮动", "突破", "波动",
+    "平台", "股票", "期货", "指数", "最新", "涨跌", "一下", "直接", "即可", "例如", "比如",
+}
+_FUTURES = {"RB", "CU", "IF", "AU"}
+
+
+def normalize_symbol(token: str) -> Optional[str]:
+    """Normalize a raw token to a platform symbol; None when not a valid format."""
+    t = (token or "").strip().upper()
+    if not t:
+        return None
+    if t in _FUTURES:
+        return t
+    if t.endswith(".SH") or t.endswith(".SZ"):
+        head = t[:-3]
+        return t if len(head) == 6 and head.isdigit() else None
+    if len(t) == 6 and t.isdigit():
+        return f"{t}.SH" if t.startswith("6") else f"{t}.SZ"
+    return None
+
+
+def extract_code_tokens(text: str) -> list[str]:
+    """All normalized symbols appearing as 6-digit codes in the text."""
+    out = []
+    for m in _CODE_RE.finditer(text or ""):
+        s = normalize_symbol(m.group(1))
+        if s and s not in out:
+            out.append(s)
+    return out
+
+
+def _name_candidates(run: str) -> list[str]:
+    """Plausible stock-name fragments of a CJK run: strip generic quant words first,
+    then whole segments, prefixes/suffixes and sliding windows (A-share names are 2-4 chars)."""
+    stripped = run
+    for w in sorted(_GENERIC_WORDS, key=len, reverse=True):
+        stripped = stripped.replace(w, "\x00")
+    segments = [s for s in _re.split("\x00+", stripped) if s and len(s) >= 2]
+    segments = [s for s in segments if s not in _GENERIC_WORDS]
+    cands: list[str] = []
+    for seg in segments:
+        cands.append(seg)
+        for L in (4, 3, 2):
+            if len(seg) > L:
+                cands.append(seg[:L])
+                cands.append(seg[-L:])
+        for L in (4, 3):
+            for i in range(len(seg) - L + 1):
+                cands.append(seg[i:i + L])
+    seen, out = set(), []
+    for c in cands:
+        if c and c not in seen and c not in _GENERIC_WORDS:
+            seen.add(c)
+            out.append(c)
+    return out[:8]
+
+
+def extract_cjk_candidates(text: str, max_runs: int = 2) -> list[str]:
+    """CJK runs worth resolving, longest-prefix-first."""
+    out = []
+    for run in _CJK_RUN_RE.findall(text or ""):
+        if not run or run in _GENERIC_WORDS:
+            continue
+        out.append(run)
+    return out[:max_runs]
+
+
+def resolve_name(name_or_code: str) -> Optional[dict]:
+    """Resolve a name or raw code to {symbol, name} via the resolver."""
+    q = (name_or_code or "").strip()
+    if not q:
+        return None
+    code = normalize_symbol(q)
+    if code:
+        static = get_instrument(code)
+        if static:
+            return static
+        return {"symbol": code, "name": code, "market": "stock", "asset_type": "stock", "source": "code"}
+    hits = resolve_remote(q)
+    if hits:
+        return {**hits[0], "source": "remote"}
+    for run in ([q] if _CJK_RUN_RE.fullmatch(q) else []):
+        for cand in _name_candidates(run):
+            hits = resolve_remote(cand)
+            if hits:
+                return {**hits[0], "source": "remote"}
+    return None
+
+
 def get_instrument(symbol: str) -> Optional[dict]:
-    return next((i for i in INSTRUMENTS if i["symbol"] == symbol), None)
+    s = normalize_symbol(symbol) or (symbol or "").strip().upper()
+    static = next((i for i in INSTRUMENTS if i["symbol"] == s), None)
+    if static:
+        return static
+    if s in _FUTURES or (s and len(s) == 9 and s[6] == "." and s[:6].isdigit()):
+        market = "futures" if s in _FUTURES else "stock"
+        return {"symbol": s, "name": s, "market": market,
+                "asset_type": "futures" if market == "futures" else "stock", "source": "code"}
+    return None
 
 
-def detect_instrument(text: str) -> Optional[dict]:
+def detect_instrument(text: str, remote: bool = True) -> Optional[dict]:
+    """Static match first; then 6-digit codes; then remote name search (bounded)."""
     if not text:
         return None
     for inst in INSTRUMENTS:
         if inst["symbol"] in text or inst.get("name", "") in text:
             return inst
+    codes = extract_code_tokens(text)
+    if codes:
+        return get_instrument(codes[0])
+    if remote:
+        for run in extract_cjk_candidates(text):
+            resolved = resolve_name(run)
+            if resolved:
+                return resolved
     return None
 
 

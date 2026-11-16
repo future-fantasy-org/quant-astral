@@ -155,6 +155,30 @@ def _submit_execute_job(job: dict) -> None:
     execution.post("/int/execute", job)
 
 
+def _code_strategy_params(code: str) -> dict:
+    """Parse the STRATEGY_PARAMS dict literal from strategy code (AST, literal values only)."""
+    import ast as _ast
+    try:
+        tree = _ast.parse(code)
+    except SyntaxError:
+        return {}
+    for node in tree.body:
+        if isinstance(node, _ast.Assign):
+            for t in node.targets:
+                if isinstance(t, _ast.Name) and t.id == "STRATEGY_PARAMS" and isinstance(node.value, _ast.Dict):
+                    out = {}
+                    for k_node, v_node in zip(node.value.keys, node.value.values):
+                        key = k_node.value if isinstance(k_node, _ast.Constant) else None
+                        if key is None:
+                            continue
+                        try:
+                            out[str(key)] = _ast.literal_eval(v_node)
+                        except Exception:
+                            continue
+                    return out
+    return {}
+
+
 def submit_backtest(user: dict, strategy_id: str, bt_override: Optional[dict], sp_override: Optional[dict],
                     conversation_id: Optional[str] = None, idem_key: Optional[str] = None,
                     fingerprint: Optional[str] = None, deduct: bool = True) -> dict:
@@ -170,7 +194,9 @@ def submit_backtest(user: dict, strategy_id: str, bt_override: Optional[dict], s
         wallet_charge(user["id"], COST_BACKTEST, "回测运行")
     existing_params = uj(strat["parameters"], {"backtest": dict(DEFAULT_BACKTEST), "strategy": {}})
     bt = {**DEFAULT_BACKTEST, **existing_params.get("backtest", {}), **(bt_override or {})}
-    sp = {**(existing_params.get("strategy", {}) or {}), **(sp_override or {})}
+    # STRATEGY_PARAMS in the code is the source of truth for the run snapshot;
+    # stored parameters.strategy / sp_override act as overrides (contract §4.2 tuning apply).
+    sp = {**_code_strategy_params(strat["code"]), **(existing_params.get("strategy", {}) or {}), **(sp_override or {})}
     start = _parse_date(bt.get("period_start", DEFAULT_BACKTEST["period_start"]))
     end = _parse_date(bt.get("period_end", DEFAULT_BACKTEST["period_end"]))
     symbols = _strategy_symbols(sp, strat["market"])
@@ -367,7 +393,7 @@ def create_tuning(user: dict, strategy_id: str, objective: str, param_space: dic
         conn.execute(
             "INSERT INTO tuning_tasks(id, user_id, strategy_id, objective, status, param_space, source_code_hash, source_params, unused_params, created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
             (tuning_id, user["id"], strategy_id, objective, "queued", j(param_space), code_hash(strat["code"]),
-             j((uj(strat["parameters"], {}) or {}).get("strategy", {})), j(unused), now()),
+             j({**_code_strategy_params(strat["code"]), **((uj(strat["parameters"], {}) or {}).get("strategy", {}) or {})}), j(unused), now()),
         )
     import threading
     threading.Thread(target=_execute_tuning, args=(tuning_id, user["id"]), daemon=True).start()
@@ -386,7 +412,7 @@ def _execute_tuning(tuning_id: str, user_id: str) -> None:
             return
         space = uj(task["param_space"], {}) or {}
         candidates = _grid(space, TUNING_MAX_CANDIDATES)
-        base_params = (uj(strat["parameters"], {}) or {}).get("strategy", {})
+        base_params = {**_code_strategy_params(strat["code"]), **((uj(strat["parameters"], {}) or {}).get("strategy", {}) or {})}
         with db.tx() as conn:
             conn.execute("UPDATE tuning_tasks SET status='running' WHERE id=?", (tuning_id,))
         best_run, best_val = None, None

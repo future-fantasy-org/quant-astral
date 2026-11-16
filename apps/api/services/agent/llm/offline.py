@@ -22,9 +22,11 @@ def _futures_requested(text: str) -> bool:
 
 def build_strategy_draft(text: str) -> dict:
     inst = detect_instrument(text)
+    note = None
     futures = _futures_requested(text)
     if inst is None:
         inst = next(i for i in INSTRUMENTS if i["symbol"] == ("RB" if futures else "600519.SH"))
+        note = f"未能解析用户标的（行情服务未命中），已使用默认标的 {inst['symbol']}（{inst['name']}）"
     symbol = inst["symbol"]
     if inst.get("asset_type") == "etf":
         market, reference = "stock", "etf"
@@ -32,14 +34,15 @@ def build_strategy_draft(text: str) -> dict:
         market, reference = "futures", "futures"
     else:
         market, reference = "stock", "stock"
-    name = f"{inst['name']}双均线策略"
+    name = f"{inst.get('name', symbol)}双均线策略"
     return {
         "name": name,
-        "description": f"基于快慢均线交叉的{inst['name']}趋势策略（Agent 离线模板生成）",
+        "description": f"基于快慢均线交叉的{inst.get('name', symbol)}趋势策略（Agent 离线模板生成）",
         "market": market,
         "reference_market": reference,
         "symbols": [symbol],
         "code": ma_strategy_code(symbol, name),
+        "_note": note,
     }
 
 
@@ -47,7 +50,7 @@ def build_factor_draft(text: str) -> dict:
     m = re.search(r"(\d+)\s*日", text)
     window = int(m.group(1)) if m else 20
     inst = detect_instrument(text)
-    market = inst["market"] if inst else ("futures" if _futures_requested(text) else "stock")
+    market = inst.get("market") if inst else ("futures" if _futures_requested(text) else "stock")
     python_mode = "python" in text.lower() or "波动" in text or "类" in text
     if python_mode:
         return {
