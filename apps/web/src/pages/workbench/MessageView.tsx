@@ -111,12 +111,16 @@ function ApprovalPart({
   const d = (part.data ?? {}) as Partial<ApprovalInfo>
   const resolved = part.status === 'approved' || part.status === 'rejected'
   const resolve = async (decision: 'approve' | 'reject') => {
-    if (!runId || !d.approval_id) return
+    const rid = (d as any).run_id ?? runId
+    if (!rid || !d.approval_id) {
+      toast.error('审批信息不完整（历史会话缺 run 上下文），请在运行中处理审批')
+      return
+    }
     setBusy(true)
     try {
-      await api.post(`/chat/runs/${runId}/strategy-create-approvals/${d.approval_id}/resolve`, { decision })
+      await api.post(`/chat/runs/${rid}/strategy-create-approvals/${d.approval_id}/resolve`, { decision })
+      toast.success(decision === 'approve' ? '已批准，处理中…' : '已拒绝本次操作')
       onResolved(decision)
-      toast.success(decision === 'approve' ? '已批准，资产已入库' : '已拒绝本次操作')
     } catch (e) {
       toast.error((e as Error).message)
     } finally {

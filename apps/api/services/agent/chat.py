@@ -164,7 +164,8 @@ def append_text(run_id: str, message_id: str, part_id: str, delta: str) -> None:
     for p in parts:
         if p.get("part_id") == part_id:
             p["content"] = (p.get("content") or "") + delta
-    _refresh_content(message_id)
+    _save_parts(message_id, parts)          # persist the mutated part content
+    _refresh_content(message_id)            # then rebuild message.content from parts
 
 
 def update_part(run_id: str, message_id: str, part_id: str, *, status: Optional[str] = None,
@@ -487,6 +488,25 @@ def resolve_approval(user_id: str, run_id: str, approval_id: str, decision: str)
     status = "approved" if decision == "approve" else "rejected"
     with db.tx() as conn:
         conn.execute("UPDATE approvals SET status=?, decision_at=? WHERE id=?", (status, now(), approval_id))
+    # reflect the decision on the approval part immediately so every client
+    # (even if the orchestrator thread is slow or gone) sees the card resolve
+    msgs = db.all(
+        "SELECT m.id, m.parts FROM messages m JOIN agent_runs r ON r.conversation_id=m.conversation_id "
+        "WHERE r.id=? AND m.role='assistant'", (run_id,))
+    for m in msgs:
+        parts = _uj(m["parts"], []) or []
+        changed = False
+        for p_ in parts:
+            d = p_.get("data") or {}
+            if p_.get("kind") == "approval" and d.get("approval_id") == approval_id and p_.get("status") == "pending":
+                d2 = dict(d); d2["result"] = status
+                p_["status"] = status; p_["data"] = d2
+                changed = True
+                emit(run_id, "part_updated", {"message_id": m["id"], "part_id": p_.get("part_id"),
+                                              "patch": {"status": status, "data": d2}})
+        if changed:
+            with db.tx() as conn:
+                conn.execute("UPDATE messages SET parts=? WHERE id=?", (_j(parts), m["id"]))
     return {"approval_id": approval_id, "status": status}
 
 

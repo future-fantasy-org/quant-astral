@@ -104,8 +104,14 @@ class RunCtx:
 
     # ---- part helpers -------------------------------------------------
     def text(self, text: str) -> None:
-        cs.add_part(self.run_id, self.message_id, "text", "text/plain", "done", text,
-                    {"provider": self.provider})
+        """Emit text in small chunks so the client renders a streaming effect."""
+        part = cs.add_part(self.run_id, self.message_id, "text", "text/plain", "streaming", "",
+                           {"provider": self.provider})
+        chunk = 36
+        for i in range(0, len(text), chunk):
+            cs.append_text(self.run_id, self.message_id, part["part_id"], text[i:i + chunk])
+            time.sleep(0.045)
+        cs.update_part(self.run_id, self.message_id, part["part_id"], status="done")
 
     def card(self, type_: str, data: dict) -> None:
         cs.add_part(self.run_id, self.message_id, "card", type_, "done", "", data)
@@ -126,9 +132,9 @@ def _approve(ctx: RunCtx, action: str, target: str, payload: dict, summary: str)
     if ctx.approval_mode == "auto":
         return "approved"
     aid = cs.create_approval(ctx.run_id, action, payload, summary)
-    cs.emit(ctx.run_id, "approval_required", {"approval_id": aid, "action": action, "target": target, "summary": summary})
+    cs.emit(ctx.run_id, "approval_required", {"approval_id": aid, "run_id": ctx.run_id, "action": action, "target": target, "summary": summary})
     part = cs.add_part(ctx.run_id, ctx.message_id, "approval", f"approval/{action}", "pending", "",
-                       {"approval_id": aid, "action": action, "target": target, "summary": summary})
+                       {"approval_id": aid, "run_id": ctx.run_id, "action": action, "target": target, "summary": summary})
     st = cs.wait_approval(ctx.run_id, aid)
     cs.update_part(ctx.run_id, ctx.message_id, part["part_id"], status=st,
                    data={"approval_id": aid, "action": action, "target": target, "summary": summary, "result": st})
