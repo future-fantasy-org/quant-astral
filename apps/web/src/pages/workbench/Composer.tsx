@@ -39,6 +39,7 @@ export function Composer({
   attachedSkills,
   onAttachSkill,
   onDetachSkill,
+  seed,
 }: {
   onSend: (text: string) => void
   onStop: () => void
@@ -50,11 +51,27 @@ export function Composer({
   attachedSkills: QuantSkill[]
   onAttachSkill: (s: QuantSkill) => void
   onDetachSkill: (id: string) => void
+  seed?: { text: string; id: number } | null
 }) {
   const [text, setText] = useState('')
   const [openOption, setOpenOption] = useState<OptionKey | 'skill' | null>(null)
   const [models, setModels] = useState<ChatModels | null>(null)
   const taRef = useRef<HTMLTextAreaElement>(null)
+
+  // 设置页的默认执行权限作为初始值
+  useEffect(() => {
+    const pref = localStorage.getItem('qa.approval')
+    if (pref === 'ask' || pref === 'auto') onStateChange({ ...state, approval_mode: pref })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  useEffect(() => {
+    if (seed?.text) {
+      setText(seed.text)
+      taRef.current?.focus()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seed?.id])
 
   useEffect(() => {
     api
@@ -136,7 +153,7 @@ export function Composer({
         </div>
       )}
 
-      <div className="rounded-2xl border border-line bg-surface shadow-panel transition-colors focus-within:border-accent/50">
+      <div className="rounded-xl border border-[#dddaeb] bg-surface shadow-panel transition-colors focus-within:border-[#c5b4ed] dark:border-line dark:focus-within:border-accent/50">
         {/* 附加的技能标签 */}
         {attachedSkills.length > 0 && (
           <div className="flex flex-wrap gap-1.5 px-3 pt-2.5">

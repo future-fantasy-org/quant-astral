@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
-  Bell, Boxes, ChartCandlestick, ChevronLeft, ChevronRight, Cpu,
+  Bell, Boxes, ChartCandlestick, ChevronLeft, ChevronRight, Cpu, User,
   FileClock, FlaskConical, History, MoreHorizontal, Pencil, Pin, PinOff, Settings,
   SlidersHorizontal, Trash2, MessageSquarePlus, Archive, ArchiveRestore, ChevronDown,
 } from 'lucide-react'
@@ -126,7 +126,7 @@ function ConversationRow({ conv, collapsed = false }: { conv: Conversation; coll
             title={conv.title}
             className={cn(
               'flex min-w-0 flex-1 items-center gap-2 rounded-lg py-1.5 pl-2.5 pr-8 text-left text-[13px] transition-colors',
-              active ? 'bg-accent-tint font-medium text-accent-strong' : 'text-muted hover:bg-surface-3 hover:text-ink',
+              active ? 'bg-nav-active font-medium text-accent-strong' : 'text-muted hover:bg-nav-hover hover:text-ink',
             )}
           >
             {conv.pinned && <Pin size={11} className="shrink-0 text-accent" />}
@@ -435,8 +435,8 @@ export function AppShell() {
               aria-label={item.label}
               className={({ isActive }) =>
                 cn(
-                  'flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium text-muted transition-colors hover:bg-surface-3 hover:text-ink',
-                  isActive && 'bg-accent-tint text-accent-strong',
+                  'flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium text-muted transition-colors hover:text-ink',
+                  isActive ? 'bg-nav-active text-accent-strong' : 'hover:bg-nav-hover',
                   collapsed && 'w-9 justify-center px-0',
                 )
               }
@@ -457,40 +457,72 @@ export function AppShell() {
             {collapsed ? <ChevronRight size={17} /> : <ChevronLeft size={17} />}
             {!collapsed && '收起'}
           </button>
-          <button
-            onClick={() => setNotifOpen(true)}
-            className={cn('relative flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] text-muted hover:bg-surface-3 hover:text-ink', collapsed && 'w-9 justify-center px-0')}
+          <NavLink
+            to="/notifications"
+            title="通知"
             aria-label={`通知${unread > 0 ? `，${unread} 条未读` : ''}`}
+            className={({ isActive }) =>
+              cn(
+                'relative flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium text-muted hover:text-ink',
+                isActive ? 'bg-nav-active text-accent-strong' : 'hover:bg-nav-hover',
+                collapsed && 'w-9 justify-center px-0',
+              )
+            }
           >
             <Bell size={17} />
-            {!collapsed && '通知'}
+            {!collapsed && <span className="flex-1 text-left">通知</span>}
             {unread > 0 && (
-              <span className="tnum absolute right-1 top-1 grid h-4 min-w-4 place-items-center rounded-full bg-down px-1 text-[10px] font-semibold text-white">
+              <span className={cn('tnum grid h-4 min-w-4 place-items-center rounded-full bg-accent-tint px-1 text-[10px] font-semibold text-accent-strong', collapsed && 'absolute right-0 top-1 bg-down text-white')}>
                 {unread > 99 ? '99+' : unread}
               </span>
             )}
-          </button>
-          <div
-            className={cn('flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] text-muted', collapsed && 'w-9 justify-center px-0')}
-            title="剩余算力"
+          </NavLink>
+          <NavLink
+            to="/credits"
+            title="算力"
+            aria-label="算力"
+            className={({ isActive }) =>
+              cn(
+                'flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium text-muted hover:text-ink',
+                isActive ? 'bg-nav-active text-accent-strong' : 'hover:bg-nav-hover',
+                collapsed && 'w-9 justify-center px-0',
+              )
+            }
           >
             <Cpu size={17} />
-            {!collapsed && <span className="tnum">{wallet ? wallet.computingPower.toLocaleString() : '—'}</span>}
-          </div>
+            {!collapsed && (
+              <span className="tnum flex-1 text-left">{wallet ? wallet.computingPower.toLocaleString() : '算力'}</span>
+            )}
+          </NavLink>
           <NavLink
             to="/settings"
             title="设置"
             aria-label="设置"
             className={({ isActive }) =>
               cn(
-                'flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium text-muted hover:bg-surface-3 hover:text-ink',
-                isActive && 'bg-accent-tint text-accent-strong',
+                'flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium text-muted hover:text-ink',
+                isActive ? 'bg-nav-active text-accent-strong' : 'hover:bg-nav-hover',
                 collapsed && 'w-9 justify-center px-0',
               )
             }
           >
             <Settings size={17} />
-            {!collapsed && (user?.username ?? '设置')}
+            {!collapsed && '设置'}
+          </NavLink>
+          <NavLink
+            to="/profile"
+            title="个人中心"
+            aria-label="个人中心"
+            className={({ isActive }) =>
+              cn(
+                'flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium text-muted hover:text-ink',
+                isActive ? 'bg-nav-active text-accent-strong' : 'hover:bg-nav-hover',
+                collapsed && 'w-9 justify-center px-0',
+              )
+            }
+          >
+            <User size={17} />
+            {!collapsed && (user?.username ?? '个人中心')}
           </NavLink>
         </div>
       </aside>

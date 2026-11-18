@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Search } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
+import { MessageSquarePlus, Search } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { api } from '@/lib/api'
+import { useApp } from '@/store/app'
 import type { CloseQuote, IntradayBar, KlineBar, KlinesResult, MarketContext, MarketInstrument, MarketSnapshot, Page } from '@/types/api'
 import { PageHeader } from '@/components/PageHeader'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Input, Select } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { EmptyPane, ErrorPane, LoadingPane } from '@/components/ui/state'
@@ -56,6 +59,7 @@ function emaSeries(data: number[], n: number): (number | null)[] {
 }
 
 export default function MarketPage() {
+  const navigate = useNavigate()
   const [market, setMarket] = useState<'stock' | 'futures'>('stock')
   const [assetType, setAssetType] = useState<'stock' | 'etf'>('stock')
   const [q, setQ] = useState('')
@@ -347,6 +351,23 @@ export default function MarketPage() {
                   </div>
                 )}
               </div>
+              <Button
+                variant="default"
+                size="sm"
+                disabled={!snapshot}
+                onClick={() => {
+                  const name = snapshot?.name ?? selected.name
+                  const symbol = selected.symbol
+                  const periodLabel = period === 'intraday' ? '分时' : period
+                  useApp.getState().setActiveConversation(null)
+                  useApp
+                    .getState()
+                    .setComposerSeed(`请分析 ${name}（${symbol}）的${periodLabel}样本行情，包括量价关系和主要风险。`)
+                  navigate('/')
+                }}
+              >
+                <MessageSquarePlus size={14} /> 带入对话
+              </Button>
             </div>
 
             {/* 周期 + 指标工具栏 */}

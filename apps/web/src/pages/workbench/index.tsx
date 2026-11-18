@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Boxes, FlaskConical, Search, Sparkles, Wrench } from 'lucide-react'
+import { Boxes, FileCode2, FlaskConical, Search, Sparkles, Wrench } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
 import { cn } from '@/lib/utils'
 import { api } from '@/lib/api'
 import { connectSSE, type SSEController } from '@/lib/sse'
@@ -28,6 +29,7 @@ function TemplateGrid({
   templates: ChatTemplate[]
   onPick: (t: ChatTemplate) => void
 }) {
+  const navigate = useNavigate()
   const groups = useMemo(() => {
     const map = new Map<string, ChatTemplate[]>()
     for (const t of templates) {
@@ -40,7 +42,7 @@ function TemplateGrid({
   return (
     <div className="@container mx-auto w-full max-w-3xl px-4 pb-10 pt-[7vh] sm:px-5">
       <img src="/logo.svg" alt="" className="mb-3 size-10" />
-      <h1 className="text-[27px] font-bold tracking-[-0.025em] text-ink">想从哪儿开始？</h1>
+      <h1 className="text-[1.81rem] font-bold leading-[1.23] tracking-[-0.035em] text-ink">想从哪儿开始？</h1>
       <p className="mt-1.5 text-[14px] text-muted">描述一个研究想法，或从下面的模板开始。</p>
       <div className="mt-7 grid gap-6">
         {groups.map(([group, items]) => {
@@ -70,6 +72,28 @@ function TemplateGrid({
             </section>
           )
         })}
+        <section>
+          <h2 className="mb-2 flex items-center gap-1.5 text-[13px] font-semibold text-muted">
+            <FileCode2 size={14} className="text-accent" />
+            更多入口
+          </h2>
+          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            <button
+              onClick={() => navigate('/skills')}
+              className="group rounded-xl border border-line bg-surface p-3.5 text-left transition-all hover:-translate-y-px hover:border-accent/40 hover:shadow-panel"
+            >
+              <h3 className="text-[13px] font-semibold text-ink group-hover:text-accent-strong">QuantSkill</h3>
+              <p className="mt-1.5 text-xs leading-relaxed text-muted">运行可复用的研究技能，带入对话继续追问</p>
+            </button>
+            <button
+              onClick={() => navigate('/translation')}
+              className="group rounded-xl border border-line bg-surface p-3.5 text-left transition-all hover:-translate-y-px hover:border-accent/40 hover:shadow-panel"
+            >
+              <h3 className="text-[13px] font-semibold text-ink group-hover:text-accent-strong">策略翻译</h3>
+              <p className="mt-1.5 text-xs leading-relaxed text-muted">导入外部平台源代码并确认策略意图</p>
+            </button>
+          </div>
+        </section>
       </div>
     </div>
   )
@@ -109,6 +133,13 @@ export default function WorkbenchPage() {
       if (el) el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' })
     })
   }, [])
+
+  // 消费其他页面带入的输入预填（QuantSkill / 行情带入对话 / 策略翻译）
+  const seed = useApp((s) => s.composerSeed)
+  useEffect(() => {
+    if (seed) useApp.getState().clearComposerSeed()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seed?.id])
 
   useEffect(() => {
     api.get<ChatTemplate[]>('/chat/templates').then(setTemplates).catch(() => setTemplates([]))
@@ -374,7 +405,7 @@ export default function WorkbenchPage() {
   return (
     <div ref={containerRef} className={cn('grid h-full min-h-0', panelVisible ? '' : 'grid-cols-1')} style={panelVisible ? { gridTemplateColumns: `${panelWidth}fr 6px ${100 - panelWidth}fr` } : undefined}>
       {/* 对话面板 */}
-      <section className="flex min-h-0 min-w-0 flex-col bg-surface-2/50">
+      <section className="flex min-h-0 min-w-0 flex-col bg-[#fcfcfe] dark:bg-surface">
         <header className="flex items-center justify-between gap-2 px-5 py-3.5">
           <div className="flex min-w-0 items-center gap-2.5">
             <h1 className="whitespace-nowrap text-[15px] font-bold tracking-tight text-ink">对话工作台</h1>
@@ -434,7 +465,7 @@ export default function WorkbenchPage() {
               />
             ) : (
               <div className="mx-auto max-w-3xl px-5 pb-10 pt-[7vh]">
-                <h1 className="text-[27px] font-bold tracking-[-0.025em] text-ink">想从哪儿开始？</h1>
+                <h1 className="text-[1.81rem] font-bold leading-[1.23] tracking-[-0.035em] text-ink">想从哪儿开始？</h1>
                 <p className="mt-1.5 text-[14px] text-muted">直接在下方输入研究想法，例如「生成一个沪深300双均线策略并回测」。</p>
               </div>
             )
@@ -447,7 +478,7 @@ export default function WorkbenchPage() {
               <TemplateGrid templates={templates} onPick={(t) => void send(t.prompt, { templateId: t.id })} />
             ) : (
               <div className="mx-auto max-w-3xl px-5 pb-10 pt-[7vh]">
-                <h1 className="text-[27px] font-bold tracking-[-0.025em] text-ink">想从哪儿开始？</h1>
+                <h1 className="text-[1.81rem] font-bold leading-[1.23] tracking-[-0.035em] text-ink">想从哪儿开始？</h1>
                 <p className="mt-1.5 text-[14px] text-muted">直接在下方输入研究想法。</p>
               </div>
             )
@@ -478,6 +509,7 @@ export default function WorkbenchPage() {
         </div>
 
         <Composer
+          seed={seed}
           onSend={(t) => void send(t)}
           onStop={() => void stop()}
           running={!!run}

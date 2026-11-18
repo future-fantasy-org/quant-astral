@@ -13,6 +13,7 @@ interface AppState {
   activeStrategyId: string | null
   activeFactorId: string | null
   conversationsVersion: number
+  composerSeed: { text: string; id: number } | null
   init: () => void
   login: (token: string, user: { id: string; username: string }) => void
   logout: () => void
@@ -24,6 +25,8 @@ interface AppState {
   setActiveStrategy: (id: string | null) => void
   setActiveFactor: (id: string | null) => void
   bumpConversations: () => void
+  setComposerSeed: (text: string) => void
+  clearComposerSeed: () => void
 }
 
 const prefs = typeof window !== 'undefined' ? loadPrefs() : { theme: 'system' as ThemeMode, fontSize: 'md' as FontSize }
@@ -39,6 +42,7 @@ export const useApp = create<AppState>((set) => ({
   activeStrategyId: null,
   activeFactorId: null,
   conversationsVersion: 0,
+  composerSeed: null,
   init: () => {
     const p = loadPrefs()
     set({ theme: p.theme, fontSize: p.fontSize, token: getToken(), user: getStoredUser() })
@@ -62,4 +66,6 @@ export const useApp = create<AppState>((set) => ({
   setActiveStrategy: (id) => set({ activeStrategyId: id }),
   setActiveFactor: (id) => set({ activeFactorId: id }),
   bumpConversations: () => set((s) => ({ conversationsVersion: s.conversationsVersion + 1 })),
+  setComposerSeed: (text) => set({ composerSeed: { text, id: Date.now() } }),
+  clearComposerSeed: () => set({ composerSeed: null }),
 }))

@@ -15,14 +15,14 @@ import { toast } from '@/components/ui/toast'
 export function Avatar({ role }: { role: 'user' | 'assistant' }) {
   if (role === 'user') {
     return (
-      <div className="grid size-8 shrink-0 place-items-center rounded-full bg-surface-3 text-xs font-semibold text-muted" aria-hidden>
+      <div className="grid size-[31px] shrink-0 place-items-center rounded-[9px] bg-accent-tint text-xs font-semibold text-accent" aria-hidden>
         我
       </div>
     )
   }
   return (
-    <div className="grid size-8 shrink-0 place-items-center rounded-full border border-line bg-surface" aria-hidden>
-      <img src="/logo.svg" alt="" className="size-5" />
+    <div className="grid size-[31px] shrink-0 place-items-center rounded-[9px] border border-[#ebe4fa] bg-surface dark:border-line" aria-hidden>
+      <img src="/logo.svg" alt="" className="size-[22px]" />
     </div>
   )
 }
@@ -35,7 +35,7 @@ function ActivityPart({ part }: { part: Part }) {
       : []
   const running = part.status === 'running' || part.status === 'streaming'
   return (
-    <details className="group mt-2 rounded-lg bg-surface-3/70 py-1.5 pl-2.5 pr-2">
+    <details className="group mt-2 rounded-[7px] bg-surface-2 py-1.5 pl-2.5 pr-2">
       <summary className="flex cursor-pointer select-none list-none items-center gap-1.5 text-xs text-muted [&::-webkit-details-marker]:hidden">
         <ChevronRight size={13} className="transition-transform group-open:rotate-90" />
         {running ? <Loader2 size={13} className="animate-spin text-accent" /> : <CheckCircle2 size={13} className="text-up" />}
@@ -56,7 +56,7 @@ function ActivityPart({ part }: { part: Part }) {
 function ToolCallPart({ part }: { part: Part }) {
   const d = (part.data ?? {}) as { tool?: string; args?: unknown; result_summary?: string }
   return (
-    <div className="mt-2 flex items-start gap-2 rounded-lg border border-line bg-surface-2 px-2.5 py-1.5">
+    <div className="mt-2.5 flex items-start gap-2 rounded-[9px] border border-[#e5dcfa] bg-[#faf8ff] px-2.5 py-2 dark:border-line dark:bg-surface-2">
       <Wrench size={13} className="mt-0.5 shrink-0 text-accent" />
       <div className="min-w-0 flex-1 text-xs">
         <span className="font-medium text-ink">{d.tool ?? '工具调用'}</span>
@@ -77,7 +77,7 @@ function CardPart({ part, onOpenReport }: { part: Part; onOpenReport?: (runId: s
   const link = typeof d.id === 'string' && d.id ? (isStrategy ? `/strategies/${d.id}` : `/factors/${d.id}`) : null
   return (
     <button
-      className="mt-2 flex w-full items-center gap-2.5 rounded-xl border border-accent/25 bg-accent-tint/40 px-3 py-2 text-left transition-colors hover:bg-accent-tint-hover"
+      className="mt-2.5 flex w-full items-center gap-2.5 rounded-[9px] border border-[#e5dcfa] bg-[#faf8ff] px-3 py-2.5 text-left transition-colors hover:bg-[#f1ebfc] dark:border-line dark:bg-surface-2 dark:hover:bg-surface-3"
       onClick={() => {
         if (link) navigate(link)
         else if (d.run_id && onOpenReport) onOpenReport(String(d.run_id), String(d.title ?? name))
@@ -128,7 +128,7 @@ function ApprovalPart({
     }
   }
   return (
-    <div className="mt-2 rounded-xl border border-warn/40 bg-warn-bg/60 px-3 py-2.5">
+    <div className="mt-2.5 rounded-[9px] border border-[#e5dcfa] bg-[#faf8ff] px-3 py-2.5 dark:border-line dark:bg-surface-2">
       <p className="flex items-center gap-1.5 text-[13px] font-semibold text-ink">
         ⏳ 待审批 · {d.action ?? '创建产物'}
       </p>
@@ -210,7 +210,7 @@ export function MessageView({
           <div
             className={cn(
               'min-w-0 rounded-xl px-3 py-2 text-[13px] leading-relaxed',
-              user ? 'w-fit max-w-full whitespace-pre-wrap bg-[#ede9fa] text-ink dark:bg-accent-tint' : 'border border-line bg-surface text-ink',
+              user ? 'w-fit max-w-full whitespace-pre-wrap bg-accent-tint text-ink' : 'border border-line bg-surface text-ink',
             )}
           >
             {user ? (
@@ -241,7 +241,7 @@ export function MessageView({
                       <button
                         key={`rep-${p.part_id}`}
                         type="button"
-                        className="mt-2 flex w-full items-center gap-2.5 rounded-xl border border-accent/25 bg-accent-tint/40 px-3 py-2 text-left transition-colors hover:bg-accent-tint-hover"
+                        className="mt-2.5 flex w-full items-center gap-2.5 rounded-[9px] border border-[#e5dcfa] bg-[#faf8ff] px-3 py-2.5 text-left transition-colors hover:bg-[#f1ebfc] dark:border-line dark:bg-surface-2 dark:hover:bg-surface-3"
                         onClick={() => onOpenReport?.(String(d.run_id), String(d.title ?? d.tool ?? '回测报告'))}
                       >
                         <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent-tint text-accent">

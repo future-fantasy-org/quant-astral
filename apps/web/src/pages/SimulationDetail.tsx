@@ -143,6 +143,24 @@ export default function SimulationDetailPage() {
     }
   }
 
+  // normalize backend performance shapes (drawdown may be {series:[{ts,drawdown}]},
+  // monthly may be {month:'YYYY-MM', return}) into the chart-friendly form
+  const perfEq = Array.isArray(performance?.equity_curve)
+    ? performance.equity_curve.map((p: any) => ({ ts: String(p.ts), value: Number(p.value ?? p.equity ?? p.return) }))
+    : []
+  const perfDd = (Array.isArray(performance?.drawdown)
+    ? performance.drawdown
+    : ((performance?.drawdown as any)?.series ?? []))
+    .map((p: any) => ({ ts: String(p.ts), value: Number(p.value ?? p.drawdown ?? 0) }))
+  const perfMonthly = (Array.isArray(performance?.monthly_returns) ? performance.monthly_returns : [])
+    .map((m: any) => {
+      if (m && typeof m.year === 'number') return m as { year: number; month: number; value: number | null }
+      const [y, mo] = String(m.month ?? '').split('-')
+      return { year: Number(y), month: Number(mo), value: m.value ?? m.return ?? null }
+    })
+  const perfAttrib = (Array.isArray(performance?.symbol_attribution) ? performance.symbol_attribution : [])
+    .map((a: any) => ({ symbol: a.symbol, pnl: a.pnl ?? a.contribution ?? 0, fee: a.fee ?? 0 }))
+
   const equityOption = useMemo(() => {
     if (!curves?.length) return null
     return {
@@ -481,7 +499,7 @@ export default function SimulationDetailPage() {
               )}
               <section className="rounded-2xl border border-line bg-surface p-4">
                 <h3 className="mb-1.5 text-[13px] font-semibold text-ink">净值与回撤</h3>
-                {(performance.equity_curve?.length ?? 0) > 0 ? (
+                {perfEq.length > 0 ? (
                 <Chart
                   height={260}
                   option={{
@@ -492,16 +510,16 @@ export default function SimulationDetailPage() {
                     tooltip: { trigger: 'axis' as const },
                     axisPointer: { link: [{ xAxisIndex: 'all' as never }] },
                     xAxis: [
-                      { type: 'category' as const, gridIndex: 0, data: (performance.equity_curve ?? []).map((p) => p.ts.slice(0, 10)), axisLabel: { show: false }, boundaryGap: false },
-                      { type: 'category' as const, gridIndex: 1, data: (performance.drawdown ?? []).map((p) => p.ts.slice(0, 10)), axisLabel: { color: chartColors.text, fontSize: 10 }, boundaryGap: false },
+                      { type: 'category' as const, gridIndex: 0, data: perfEq.map((p: { ts: string }) => p.ts.slice(0, 10)), axisLabel: { show: false }, boundaryGap: false },
+                      { type: 'category' as const, gridIndex: 1, data: perfDd.map((p: { ts: string }) => p.ts.slice(0, 10)), axisLabel: { color: chartColors.text, fontSize: 10 }, boundaryGap: false },
                     ],
                     yAxis: [
                       { type: 'value' as const, gridIndex: 0, scale: true, axisLabel: { color: chartColors.text, fontSize: 10 }, splitLine: { lineStyle: { color: chartColors.line } } },
                       { type: 'value' as const, gridIndex: 1, axisLabel: { color: chartColors.text, fontSize: 10, formatter: (v: number) => `${(v * 100).toFixed(0)}%` }, splitLine: { lineStyle: { color: chartColors.line } } },
                     ],
                     series: [
-                      { name: '净值', type: 'line' as const, xAxisIndex: 0, yAxisIndex: 0, showSymbol: false, data: (performance.equity_curve ?? []).map((p) => p.value), lineStyle: { width: 1.6, color: chartColors.accent }, itemStyle: { color: chartColors.accent } },
-                      { name: '回撤', type: 'line' as const, xAxisIndex: 1, yAxisIndex: 1, showSymbol: false, areaStyle: { opacity: 0.15 }, data: (performance.drawdown ?? []).map((p) => p.value), lineStyle: { width: 1.2, color: chartColors.down }, itemStyle: { color: chartColors.down } },
+                      { name: '净值', type: 'line' as const, xAxisIndex: 0, yAxisIndex: 0, showSymbol: false, data: perfEq.map((p: { value: number }) => p.value), lineStyle: { width: 1.6, color: chartColors.accent }, itemStyle: { color: chartColors.accent } },
+                      { name: '回撤', type: 'line' as const, xAxisIndex: 1, yAxisIndex: 1, showSymbol: false, areaStyle: { opacity: 0.15 }, data: perfDd.map((p: { value: number }) => p.value), lineStyle: { width: 1.2, color: chartColors.down }, itemStyle: { color: chartColors.down } },
                     ],
                   }}
                 />
@@ -513,7 +531,7 @@ export default function SimulationDetailPage() {
                 <MetricTable title="风险调整收益" data={performance.risk_adjusted} pct />
                 <MetricTable title="交易质量" data={performance.trade_quality} pct />
                 <MetricTable title="执行质量" data={performance.execution_quality} pct />
-                {performance.symbol_attribution?.length > 0 && (
+                {perfAttrib.length > 0 && (
                   <section className="rounded-2xl border border-line bg-surface p-4">
                     <h3 className="mb-2 text-[13px] font-semibold text-ink">{isFutures ? '品种归因' : '标的归因'}</h3>
                     <Table>
@@ -524,7 +542,7 @@ export default function SimulationDetailPage() {
                         </tr>
                       </thead>
                       <tbody>
-                        {performance.symbol_attribution.map((s, i) => (
+                        {perfAttrib.map((s, i) => (
                           <Tr key={i}>
                             <Td className="font-medium">{s.symbol}</Td>
                             <Td className={cn('tnum', trendClass(s.pnl))}>{fmtMoney(s.pnl)}</Td>
@@ -536,10 +554,10 @@ export default function SimulationDetailPage() {
                 )}
               </div>
               {/* 月度热力 */}
-              {performance.monthly_returns?.length > 0 && (
+              {perfMonthly.length > 0 && (
                 <section className="rounded-2xl border border-line bg-surface p-4">
                   <h3 className="mb-2 text-[13px] font-semibold text-ink">月度收益热力</h3>
-                  <MonthlyHeat monthly={performance.monthly_returns} />
+                  <MonthlyHeat monthly={perfMonthly} />
                 </section>
               )}
             </div>

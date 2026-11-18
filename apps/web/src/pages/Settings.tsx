@@ -24,6 +24,9 @@ const FONT_SIZES: { value: 'sm' | 'md' | 'lg'; label: string; sample: string }[]
 ]
 
 export default function SettingsPage() {
+  const [defaultApproval, setDefaultApproval] = useState<'ask' | 'auto'>(
+    () => (localStorage.getItem('qa.approval') as 'ask' | 'auto' | null) ?? 'ask',
+  )
   const theme = useApp((s) => s.theme)
   const fontSize = useApp((s) => s.fontSize)
   const setTheme = useApp((s) => s.setTheme)
@@ -73,12 +76,12 @@ export default function SettingsPage() {
         </div>
       </section>
 
-      {/* 字号 */}
+      {/* 阅读字号 */}
       <section className="mt-4 rounded-2xl border border-line bg-surface p-5">
         <h2 className="flex items-center gap-1.5 text-[14px] font-semibold text-ink">
-          <Type size={15} /> 字号
+          <Type size={15} /> 阅读字号
         </h2>
-        <p className="mt-1 text-xs text-muted">作用于工作台正文与代码编辑器；放大字号时界面会自动流式重排。</p>
+        <p className="mt-1 text-xs text-muted">适用于工作台和研究页面。</p>
         <div className="mt-3 inline-flex rounded-xl bg-surface-3/60 p-1">
           {FONT_SIZES.map((f) => (
             <button
@@ -92,6 +95,36 @@ export default function SettingsPage() {
             >
               {f.label}
               <span className="tnum text-[10px] opacity-60">{f.sample}</span>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {/* 默认执行权限 */}
+      <section className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface p-5">
+        <div>
+          <h2 className="text-[14px] font-semibold text-ink">默认执行权限</h2>
+          <p className="mt-1 text-xs text-muted">决定对话发起任务时是否先确认。</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {([
+            ['ask', '执行前确认'],
+            ['auto', '自动运行演示'],
+          ] as const).map(([value, label]) => (
+            <button
+              key={value}
+              onClick={() => {
+                localStorage.setItem('qa.approval', value)
+                setDefaultApproval(value)
+                toast.success(`已设为「${label}」`)
+              }}
+              aria-pressed={defaultApproval === value}
+              className={cn(
+                'rounded-lg border px-3.5 py-2 text-[13px] font-medium transition-colors',
+                defaultApproval === value ? 'border-accent text-accent' : 'border-line text-muted hover:text-ink',
+              )}
+            >
+              {label}
             </button>
           ))}
         </div>

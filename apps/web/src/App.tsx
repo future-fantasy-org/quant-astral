@@ -17,6 +17,11 @@ import SimulationPage from '@/pages/Simulation'
 import SimulationDetailPage from '@/pages/SimulationDetail'
 import MarketPage from '@/pages/Market'
 import SettingsPage from '@/pages/Settings'
+import NotificationsPage from '@/pages/Notifications'
+import CreditsPage from '@/pages/Credits'
+import ProfilePage from '@/pages/Profile'
+import SkillsPage from '@/pages/Skills'
+import TranslationPage from '@/pages/Translation'
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const token = useApp((s) => s.token)
@@ -56,6 +61,11 @@ export default function App() {
           <Route path="/simulation/:id" element={<SimulationDetailPage />} />
           <Route path="/market" element={<MarketPage />} />
           <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/notifications" element={<NotificationsPage />} />
+          <Route path="/credits" element={<CreditsPage />} />
+          <Route path="/profile" element={<ProfilePage />} />
+          <Route path="/skills" element={<SkillsPage />} />
+          <Route path="/translation" element={<TranslationPage />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
