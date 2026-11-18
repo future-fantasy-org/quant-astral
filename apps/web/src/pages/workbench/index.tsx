@@ -169,7 +169,8 @@ export default function WorkbenchPage() {
     )
   }
 
-  // SSE 事件处理
+  // SSE 事件处理（handleEventRef 让流式回调永远使用最新闭包，避免 convId 旧值清空消息）
+  const handleEventRef = useRef<(runInfo: RunInfo, event: string, data: any) => void>(() => undefined)
   const handleEvent = useCallback((runInfo: RunInfo, event: string, data: any) => {
     const mid = runInfo.outputMessageId
     switch (event) {
@@ -238,6 +239,7 @@ export default function WorkbenchPage() {
         break
     }
   }, [scrollToBottom, loadMessages])
+  handleEventRef.current = handleEvent
 
   const send = useCallback(
     async (text: string, opts: { templateId?: string; resendMessageId?: string } = {}) => {
@@ -281,7 +283,7 @@ export default function WorkbenchPage() {
         setRun(runInfo)
         sseRef.current?.close()
         sseRef.current = connectSSE(res.events_url.startsWith('/') ? res.events_url : `/pandaApi/agent_quant/api${res.events_url}`, {
-          onEvent: (event, data) => handleEvent(runInfo, event, data),
+          onEvent: (event, data) => handleEventRef.current(runInfo, event, data),
           onError: () => undefined,
         })
       } catch (e) {
@@ -319,7 +321,7 @@ export default function WorkbenchPage() {
         setRun(runInfo)
         setStartedAt(Date.now())
         sseRef.current = connectSSE(res.events_url.startsWith('/') ? res.events_url : `/pandaApi/agent_quant/api${res.events_url}`, {
-          onEvent: (event, data) => handleEvent(runInfo, event, data),
+          onEvent: (event, data) => handleEventRef.current(runInfo, event, data),
         })
       } catch (e) {
         toast.error((e as Error).message)

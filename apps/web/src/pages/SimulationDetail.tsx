@@ -321,7 +321,7 @@ export default function SimulationDetailPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {positions.map((p, i) => (
+                    {(positions ?? []).map((p, i) => (
                       <Tr key={i}>
                         <Td className="font-medium">{p.symbol}</Td>
                         {isFutures && (
@@ -366,7 +366,7 @@ export default function SimulationDetailPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {orders.map((o) => (
+                    {(orders ?? []).map((o) => (
                       <Tr key={o.id}>
                         <Td className="tnum text-xs text-muted">{o.id}</Td>
                         <Td className="font-medium">{o.symbol}</Td>
@@ -410,7 +410,7 @@ export default function SimulationDetailPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {trades.map((t) => (
+                    {(trades ?? []).map((t) => (
                       <Tr key={t.id}>
                         <Td className="tnum text-xs text-muted">{t.id}</Td>
                         <Td className="tnum text-xs text-muted">{t.order_id}</Td>
@@ -481,6 +481,7 @@ export default function SimulationDetailPage() {
               )}
               <section className="rounded-2xl border border-line bg-surface p-4">
                 <h3 className="mb-1.5 text-[13px] font-semibold text-ink">净值与回撤</h3>
+                {(performance.equity_curve?.length ?? 0) > 0 ? (
                 <Chart
                   height={260}
                   option={{
@@ -491,19 +492,22 @@ export default function SimulationDetailPage() {
                     tooltip: { trigger: 'axis' as const },
                     axisPointer: { link: [{ xAxisIndex: 'all' as never }] },
                     xAxis: [
-                      { type: 'category' as const, gridIndex: 0, data: performance.equity_curve.map((p) => p.ts.slice(0, 10)), axisLabel: { show: false }, boundaryGap: false },
-                      { type: 'category' as const, gridIndex: 1, data: performance.drawdown.map((p) => p.ts.slice(0, 10)), axisLabel: { color: chartColors.text, fontSize: 10 }, boundaryGap: false },
+                      { type: 'category' as const, gridIndex: 0, data: (performance.equity_curve ?? []).map((p) => p.ts.slice(0, 10)), axisLabel: { show: false }, boundaryGap: false },
+                      { type: 'category' as const, gridIndex: 1, data: (performance.drawdown ?? []).map((p) => p.ts.slice(0, 10)), axisLabel: { color: chartColors.text, fontSize: 10 }, boundaryGap: false },
                     ],
                     yAxis: [
                       { type: 'value' as const, gridIndex: 0, scale: true, axisLabel: { color: chartColors.text, fontSize: 10 }, splitLine: { lineStyle: { color: chartColors.line } } },
                       { type: 'value' as const, gridIndex: 1, axisLabel: { color: chartColors.text, fontSize: 10, formatter: (v: number) => `${(v * 100).toFixed(0)}%` }, splitLine: { lineStyle: { color: chartColors.line } } },
                     ],
                     series: [
-                      { name: '净值', type: 'line' as const, xAxisIndex: 0, yAxisIndex: 0, showSymbol: false, data: performance.equity_curve.map((p) => p.value), lineStyle: { width: 1.6, color: chartColors.accent }, itemStyle: { color: chartColors.accent } },
-                      { name: '回撤', type: 'line' as const, xAxisIndex: 1, yAxisIndex: 1, showSymbol: false, areaStyle: { opacity: 0.15 }, data: performance.drawdown.map((p) => p.value), lineStyle: { width: 1.2, color: chartColors.down }, itemStyle: { color: chartColors.down } },
+                      { name: '净值', type: 'line' as const, xAxisIndex: 0, yAxisIndex: 0, showSymbol: false, data: (performance.equity_curve ?? []).map((p) => p.value), lineStyle: { width: 1.6, color: chartColors.accent }, itemStyle: { color: chartColors.accent } },
+                      { name: '回撤', type: 'line' as const, xAxisIndex: 1, yAxisIndex: 1, showSymbol: false, areaStyle: { opacity: 0.15 }, data: (performance.drawdown ?? []).map((p) => p.value), lineStyle: { width: 1.2, color: chartColors.down }, itemStyle: { color: chartColors.down } },
                     ],
                   }}
                 />
+                ) : (
+                  <EmptyPane title="暂无净值数据" hint="账户启动并生成日度结算后展示" />
+                )}
               </section>
               <div className="grid gap-4 lg:grid-cols-2">
                 <MetricTable title="风险调整收益" data={performance.risk_adjusted} pct />
