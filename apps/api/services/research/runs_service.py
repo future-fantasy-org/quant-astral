@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import itertools
+import json
 import time as _time
 from typing import Any, Optional
 
@@ -43,6 +44,8 @@ def wallet_charge(user_id: str, amount: float, reason: str) -> None:
     with db.tx() as conn:
         conn.execute("UPDATE wallets SET computing_power=computing_power-?, updated_at=? WHERE user_id=?",
                      (amount, now(), user_id))
+        conn.execute("INSERT INTO audit_log(user_id, action, target, detail, created_at) VALUES(?,?,?,?,?)",
+                     (user_id, "wallet", reason, json.dumps({"delta": -amount, "balance": power - amount}, ensure_ascii=False), now()))
 
 
 # ---------------------------------------------------------------- shared

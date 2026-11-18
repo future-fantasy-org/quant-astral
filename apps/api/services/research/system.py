@@ -51,6 +51,26 @@ def mark_read(body: MarkReadIn, user: dict = UserDep):
     return ok(None)
 
 
+@router.get(WALLET_PREFIX + "/ledger")
+def wallet_ledger(user: dict = UserDep, offset: int = 0, limit: int = 50):
+    limit = max(1, min(limit, 100))
+    total = db.val("SELECT COUNT(*) FROM audit_log WHERE user_id=? AND action='wallet'", (user["id"],)) or 0
+    rows = db.all(
+        "SELECT target, detail, created_at FROM audit_log WHERE user_id=? AND action='wallet' ORDER BY id DESC LIMIT ? OFFSET ?",
+        (user["id"], limit, offset))
+    items = []
+    for r in rows:
+        detail = {}
+        try:
+            import json as _json
+            detail = _json.loads(r["detail"] or "{}")
+        except Exception:
+            pass
+        items.append({"created_at": r["created_at"], "title": r["target"] or "算力变动",
+                      "delta": detail.get("delta"), "balance": detail.get("balance")})
+    return ok(page(items, total, offset, limit))
+
+
 @router.get(WALLET_PREFIX + "/myWallet")
 def my_wallet(user: dict = UserDep):
     row = db.one("SELECT * FROM wallets WHERE user_id=?", (user["id"],))
