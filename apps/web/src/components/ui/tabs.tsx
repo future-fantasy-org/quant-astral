@@ -2,22 +2,30 @@ import * as React from 'react'
 import * as TabsPrimitive from '@radix-ui/react-tabs'
 import { cn } from '@/lib/utils'
 
-const Tabs = TabsPrimitive.Root
+export const Tabs = TabsPrimitive.Root
 
-function TabsList({ className, ...props }: React.ComponentProps<typeof TabsPrimitive.List>) {
+/** .tab：7px 圆角、active=tint 底 accent-strong 字 */
+export function TabsList({
+  className,
+  ...props
+}: React.ComponentPropsWithoutRef<typeof TabsPrimitive.List>) {
   return (
     <TabsPrimitive.List
-      className={cn('flex flex-wrap items-center gap-1 rounded-xl bg-surface-3/60 p-1', className)}
+      className={cn('flex flex-wrap items-center gap-[5px]', className)}
       {...props}
     />
   )
 }
 
-function TabsTrigger({ className, ...props }: React.ComponentProps<typeof TabsPrimitive.Trigger>) {
+export function TabsTrigger({
+  className,
+  ...props
+}: React.ComponentPropsWithoutRef<typeof TabsPrimitive.Trigger>) {
   return (
     <TabsPrimitive.Trigger
       className={cn(
-        'rounded-lg px-3 py-1.5 text-[13px] font-medium text-muted transition-colors hover:text-ink data-[state=active]:bg-surface data-[state=active]:text-accent-strong data-[state=active]:shadow-sm',
+        'cursor-pointer rounded-[7px] border border-transparent bg-transparent px-[11px] py-[6px] font-[560] text-muted',
+        'hover:bg-soft data-[state=active]:bg-tint data-[state=active]:text-accent-strong',
         className,
       )}
       {...props}
@@ -25,8 +33,4 @@ function TabsTrigger({ className, ...props }: React.ComponentProps<typeof TabsPr
   )
 }
 
-function TabsContent({ className, ...props }: React.ComponentProps<typeof TabsPrimitive.Content>) {
-  return <TabsPrimitive.Content className={cn('mt-3 min-h-0 outline-none', className)} {...props} />
-}
-
-export { Tabs, TabsList, TabsTrigger, TabsContent }
+export const TabsContent = TabsPrimitive.Content

@@ -1,75 +1,56 @@
-import { create } from 'zustand'
-import { CheckCircle2, Info, X, XCircle } from 'lucide-react'
-import { cn } from '@/lib/utils'
+/*
+ * 轻量 toast（原型 #toast：底部居中、深底白字、2.3s 消失）。
+ * 用法：import { toast } from '@/components/ui/toast'; toast.success('已复制回复')
+ */
+import * as React from 'react'
 
-export type ToastKind = 'success' | 'error' | 'info'
-interface ToastItem {
-  id: number
-  kind: ToastKind
-  message: string
-  /** 长驻错误提示（含可解释原因），需手动关闭 */
-  sticky?: boolean
+export interface ToastAPI {
+  (message: string): void
+  success: (message: string) => void
+  error: (message: string) => void
 }
 
-interface ToastState {
-  items: ToastItem[]
-  push: (kind: ToastKind, message: string, sticky?: boolean) => void
-  remove: (id: number) => void
+let push: ((message: string, tone: 'default' | 'error') => void) | null = null
+let timer: number | undefined
+
+function show(message: string, tone: 'default' | 'error') {
+  push?.(message, tone)
 }
 
-let seq = 0
-export const useToast = create<ToastState>((set, get) => ({
-  items: [],
-  push: (kind, message, sticky) => {
-    const id = ++seq
-    set((s) => ({ items: [...s.items.slice(-4), { id, kind, message, sticky }] }))
-    if (!sticky) setTimeout(() => get().remove(id), 3600)
+export const toast: ToastAPI = Object.assign(
+  (message: string) => show(message, 'default'),
+  {
+    success: (message: string) => show(message, 'default'),
+    error: (message: string) => show(message, 'error'),
   },
-  remove: (id) => set((s) => ({ items: s.items.filter((t) => t.id !== id) })),
-}))
-
-export const toast = {
-  success: (msg: string) => useToast.getState().push('success', msg),
-  error: (msg: string, sticky = false) => useToast.getState().push('error', msg, sticky),
-  info: (msg: string) => useToast.getState().push('info', msg),
-}
-
-const icons: Record<ToastKind, typeof Info> = { success: CheckCircle2, error: XCircle, info: Info }
+)
 
 export function Toaster() {
-  const items = useToast((s) => s.items)
-  const remove = useToast((s) => s.remove)
+  const [state, setState] = React.useState<{ message: string; tone: 'default' | 'error' } | null>(null)
+
+  React.useEffect(() => {
+    push = (message, tone) => {
+      setState({ message, tone })
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => setState(null), 2300)
+    }
+    return () => {
+      push = null
+      window.clearTimeout(timer)
+    }
+  }, [])
+
+  if (!state) return null
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-6 z-[100] flex flex-col items-center gap-2 px-4">
-      {items.map((t) => {
-        const Icon = icons[t.kind]
-        return (
-          <div
-            key={t.id}
-            role="status"
-            className={cn(
-              'pointer-events-auto flex max-w-xl items-start gap-2.5 rounded-xl px-4 py-2.5 text-sm shadow-panel backdrop-blur',
-              t.kind === 'error'
-                ? 'bg-down-bg text-down border border-down/25'
-                : t.kind === 'success'
-                  ? 'bg-up-bg text-up border border-up/25'
-                  : 'bg-surface-3 text-ink border border-line',
-            )}
-          >
-            <Icon size={16} className="mt-0.5 shrink-0" />
-            <span className="min-w-0 break-words leading-relaxed">{t.message}</span>
-            {t.sticky && (
-              <button
-                aria-label="关闭提示"
-                className="ml-1 shrink-0 rounded p-0.5 opacity-70 hover:opacity-100"
-                onClick={() => remove(t.id)}
-              >
-                <X size={14} />
-              </button>
-            )}
-          </div>
-        )
-      })}
+    <div
+      role="status"
+      aria-live="polite"
+      className="pointer-events-none fixed bottom-[18px] left-1/2 z-50 max-w-[90vw] -translate-x-1/2 rounded-[9px] px-[12px] py-[8px] text-white transition-opacity"
+      style={{
+        background: state.tone === 'error' ? 'var(--negative)' : 'var(--toast-bg)',
+      }}
+    >
+      {state.message}
     </div>
   )
 }

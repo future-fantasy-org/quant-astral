@@ -19,6 +19,27 @@ SHOTS = Path(__file__).resolve().parent.parent.parent / ".logs/e2e"
 CHECKS: list[dict] = []
 
 
+import subprocess
+import time as _t
+
+
+def kill_chrome_clean():
+    """Kill previous E2E Chrome and wait until fully dead BEFORE wiping its profile,
+    otherwise the dying process flushes localStorage back and the next run inherits
+    the previous session state (activeConversationId) as if it were persisted."""
+    subprocess.run(["pkill", "-f", "qa-e2e-chrome"], check=False)
+    for _ in range(20):
+        r = subprocess.run(["pgrep", "-f", "qa-e2e-chrome"], capture_output=True)
+        if r.returncode != 0:
+            break
+        _t.sleep(0.5)
+    else:
+        subprocess.run(["pkill", "-9", "-f", "qa-e2e-chrome"], check=False)
+        _t.sleep(1)
+    import shutil
+    shutil.rmtree("/tmp/qa-e2e-chrome", ignore_errors=True)
+
+
 def check(name: str, ok: bool, note: str = ""):
     CHECKS.append({"name": name, "ok": bool(ok), "note": note})
     print(("✅" if ok else "❌"), name, note, flush=True)
@@ -30,6 +51,7 @@ async def ev(chrome: Chrome, expr: str, await_promise: bool = True):
 
 async def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
+    kill_chrome_clean()
     chrome = Chrome(port=9333)
     await chrome.connect()
     await ev(chrome, HELPERS)
@@ -42,7 +64,7 @@ async def main():
         check("登录页渲染", ok)
         await ev(chrome, "__qa.setInput('input[type=\"text\"], input:not([type=\"password\"])', 'demo')")
         await ev(chrome, "__qa.setInput('input[type=\"password\"]', 'demo123')")
-        await ev(chrome, "__qa.clickText('button', '登录工作台')")
+        await ev(chrome, "__qa.clickText('button[type=submit]', '登录')")
         ok = await ev(chrome, "await __qa.waitForText('对话工作台', 8000)")
         check("登录成功进入工作台", ok)
         await ev(chrome, """
@@ -55,9 +77,13 @@ async def main():
         await chrome.screenshot(str(SHOTS / "01-workbench-empty.png"))
 
         # ---------- 2. empty state templates ----------
-        ok_title = await ev(chrome, "document.body.innerText.includes('想从哪儿开始')")
-        ok_groups = await ev(chrome, "document.body.innerText.includes('策略') && document.body.innerText.includes('QuantSkill')")
-        check("空白态标题+模板分组", ok_title and ok_groups, "对照原型「想从哪儿开始？」")
+        dbg = await ev(chrome, """JSON.stringify({t: document.body.innerText.includes('今天想研究什么'), q: document.body.innerText.includes('QuantSkill'), head: document.body.innerText.slice(0, 90)})""", await_promise=False)
+        ok_title = await ev(chrome, "await __qa.waitForText('今天想研究什么', 8000)")
+        ok_groups = await ev(chrome, "await __qa.waitForText('QuantSkill', 8000)")
+        if not (ok_title and ok_groups):
+            dump = await ev(chrome, "(document.querySelector('main')||{innerText:''}).innerText.slice(0, 400)", await_promise=False)
+            print("[blank-debug] main:", str(dump).replace(chr(10), '|')[:400], flush=True)
+        check("空白态标题+模板分组", ok_title and ok_groups, f"现场:{dbg}")
 
         # ---------- 3. chat: generate + backtest (approval flow) ----------
         ok_input = await ev(chrome, "await __qa.waitFor('textarea', 5000)")
@@ -93,7 +119,7 @@ async def main():
         await chrome.screenshot(str(SHOTS / "02-chat-run.png"))
 
         # report panel auto-open with metrics
-        ok_report = await ev(chrome, "await __qa.waitForText('运行报告', 8000)")
+        ok_report = await ev(chrome, "await __qa.waitForText('回测报告', 10000) || await __qa.waitForText('运行报告', 4000)")
         check("右侧报告面板自动打开", ok_report)
         await chrome.screenshot(str(SHOTS / "03-report-panel.png"))
 
@@ -120,7 +146,7 @@ async def main():
           })()
         """, await_promise=False)
         await ev(chrome, "await __qa.sleep(2000)")
-        ok = await ev(chrome, "await __qa.waitForText('参数设置', 8000) || await __qa.waitForText('历史版本', 8000)")
+        ok = await ev(chrome, "await __qa.waitForText('参数设置', 9000) || await __qa.waitForText('历史版本', 9000)")
         check("策略详情打开（编辑+结果并排）", ok)
         await chrome.screenshot(str(SHOTS / "05-strategy-detail.png"))
         # params snapshot correctness
@@ -178,7 +204,7 @@ async def main():
         check("仿真盘页渲染", ok)
         try:
             # 新建入口能弹出
-            await ev(chrome, "__qa.clickText('main button', '新建')")
+            await ev(chrome, "__qa.clickText('main button', '新建仿真')")
             dlg = await ev(chrome, "await __qa.waitFor('[role=dialog]', 4000)")
             check("新建仿真账户入口", dlg)
             await ev(chrome, "__qa.clickText('[role=dialog] button', '取消')")
@@ -242,7 +268,7 @@ async def main():
         await chrome.screenshot(str(SHOTS / "10-market.png"))
 
         # ---------- 10. settings / theme ----------
-        await ev(chrome, "__qa.click('[aria-label=\"设置\"]')")
+        await ev(chrome, """__qa.click('aside a[href="/settings"]')""")
         await ev(chrome, "await __qa.sleep(1200)")
         ok = await ev(chrome, "await __qa.waitForText('亮色', 9000) || await __qa.waitForText('暗色', 9000)")
         check("设置页渲染", ok)

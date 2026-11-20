@@ -1,0 +1,139 @@
+/*
+ * QuantAstral 设计 token —— 精确迁移自 prototype/sol-6.2/style.css 的 :root 变量。
+ * B/C/D 队友：颜色一律用这里的语义 token（bg-paper / text-ink / border-line 等），
+ * 不要在页面里写裸色值。字号三档由 html[data-size=小|中|大] 控制（13/14/16px），
+ * 页面用 rem 单位自动跟随。
+ */
+
+/* ---------- 语义变量（亮色默认 + 暗色同结构覆盖） ---------- */
+
+:root {
+  --ink: #212332;
+  --muted: #646778;
+  --line: #e6e6ef;
+  --paper: #fff;
+  --soft: #f8f8fb;
+  --canvas: #f3f3f7;
+  --accent: #6348ca;
+  --accent-strong: #5539bc;
+  --tint: #efebfd;
+  --positive: #247054;
+  --negative: #a4374c;
+  --warn-ink: #80550d;
+  --warn-bg: #fff4dc;
+  --good-bg: #e9f5ef;
+  --bad-bg: #faeaf0;
+  --badge-bg: #efeff5;
+  --badge-ink: #55576d;
+  --nav-hover: #eaeaf2;
+  --nav-active: #eae5fa;
+  --nav-icon: #606277;
+  --chat-panel: #fcfcfe;
+  --composer-border: #dddaeb;
+  --composer-focus: #c5b4ed;
+  --artifact-bg: #faf8ff;
+  --artifact-border: #e5dcfa;
+  --artifact-hover: #f1ebfc;
+  --avatar-border: #ebe4fa;
+  --avatar-ink: #765db5;
+  --divider-hover: #e3dbf4;
+  --toast-bg: #2c2544;
+  --shadow-panel: 0 8px 30px #3026530a;
+  --shadow-dialog: 0 16px 60px #24184030;
+
+  --radius-panel: 15px;
+  --radius-card: 12px;
+
+  color: var(--ink);
+  background: var(--canvas);
+}
+
+/* 暗色主题：同结构深色值（结构/命名与亮色完全一致） */
+:root[data-theme='dark'] {
+  --ink: #e9e9f2;
+  --muted: #9a9cb0;
+  --line: #32343f;
+  --paper: #1d1e28;
+  --soft: #262836;
+  --canvas: #14151d;
+  --accent: #8f78e0;
+  --accent-strong: #a392ec;
+  --tint: #2b2547;
+  --positive: #58bd97;
+  --negative: #e08a9c;
+  --warn-ink: #e0b25e;
+  --warn-bg: #3a3225;
+  --good-bg: #1e3730;
+  --bad-bg: #3e2730;
+  --badge-bg: #2e3040;
+  --badge-ink: #b3b5c7;
+  --nav-hover: #262836;
+  --nav-active: #2b2547;
+  --nav-icon: #8b8da3;
+  --chat-panel: #191a23;
+  --composer-border: #383a4a;
+  --composer-focus: #5b4a99;
+  --artifact-bg: #221f33;
+  --artifact-border: #37305a;
+  --artifact-hover: #2b2547;
+  --avatar-border: #37305a;
+  --avatar-ink: #a392ec;
+  --divider-hover: #37305a;
+  --toast-bg: #e9e9f2;
+  --shadow-panel: 0 8px 30px #00000059;
+  --shadow-dialog: 0 16px 60px #00000066;
+  color-scheme: dark;
+}
+
+/* ---------- 阅读字号三档（prototype: html[data-size] → 13/14/16px） ---------- */
+:root { font-size: 14px; }
+:root[data-size='大'] { font-size: 16px; }
+:root[data-size='小'] { font-size: 13px; }
+
+/* ---------- 基础排版（迁移 style.css 元素基线；包在 @layer base，
+   让 Tailwind utilities 仍可按元素覆盖，如按钮上的 text-[0.76rem]） ---------- */
+:root {
+  font-family: Inter, 'PingFang SC', 'Microsoft YaHei', -apple-system, system-ui, sans-serif;
+}
+
+@layer base {
+  *, *::before, *::after { box-sizing: border-box; }
+
+  body { margin: 0; font: inherit; color: var(--ink); background: var(--canvas); }
+
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button, summary, select { cursor: pointer; }
+  button:disabled { cursor: default; opacity: 0.55; }
+  button, a, input, select, textarea, summary, [tabindex] { outline-offset: 3px; }
+  :focus-visible { outline: 2px solid var(--accent); }
+
+  h1, h2, h3, h4, p, figure { margin: 0; }
+  h1 { font-size: 1.81rem; line-height: 1.23; font-weight: 680; letter-spacing: -0.035em; }
+  h2 { font-size: 1.19rem; letter-spacing: -0.017em; }
+  h3 { font-size: 1rem; }
+  p { line-height: 1.7; }
+  a { color: var(--accent); }
+  small { font-size: 0.82rem; }
+  strong, b { font-weight: 650; }
+
+  pre, code, textarea.code, .mono {
+    font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+    font-size: 0.85rem;
+  }
+  pre { overflow: auto; border-radius: 10px; background: var(--soft); padding: 13px; line-height: 1.65; }
+
+  * { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+}
+
+/* 数字等宽（金额/百分比表格） */
+.tnum { font-variant-numeric: tabular-nums; }
+
+/* 弹窗进入动画（原型 dialog 原生弹出，Web 用轻微缩放淡入保持自然） */
+@keyframes qa-dialog-in {
+  from { opacity: 0; transform: translate(-50%, -50%) scale(0.98); }
+  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+@keyframes qa-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}

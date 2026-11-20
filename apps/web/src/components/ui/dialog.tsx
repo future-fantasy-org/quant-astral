@@ -1,135 +1,73 @@
+/*
+ * Dialog —— 严格对齐 prototype/sol-6.2 style.css 的 <dialog> 规格：
+ * width:100%; max-width:min(660px,calc(100%-24px)); max-height:87dvh; 圆角 14px;
+ * 边框 1px line; padding:0; 阴影 0 16px 60px #24184030; 遮罩 #22183150;
+ * head sticky 吸顶（12px 16px、底边框、白底、h2 左 + icon-only ghost 关闭钮右）；
+ * body 16px padding、超高时 body 内部滚动（head 保持可见）；
+ * 打开聚焦 body 第一个输入，关闭归还触发元素，Escape 关闭。
+ * props API（Dialog/DialogTrigger/DialogClose/DialogContent{title}）保持稳定，B/C/D 直接使用。
+ */
 import * as React from 'react'
 import * as DialogPrimitive from '@radix-ui/react-dialog'
-import { X } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { Icon } from '@/lib/icons'
 import { Button } from './button'
 
-const Dialog = DialogPrimitive.Root
-const DialogTrigger = DialogPrimitive.Trigger
-const DialogClose = DialogPrimitive.Close
+export const Dialog = DialogPrimitive.Root
+export const DialogTrigger = DialogPrimitive.Trigger
+export const DialogClose = DialogPrimitive.Close
 
-function DialogContent({ className, children, ...props }: React.ComponentProps<typeof DialogPrimitive.Content>) {
+export function DialogContent({
+  className,
+  children,
+  title,
+  ...props
+}: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & { title: string }) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-[#252139]/35 backdrop-blur-[2px] data-[state=open]:animate-in data-[state=open]:fade-in-0" />
+      <DialogPrimitive.Overlay
+        className={cn(
+          'fixed inset-0 z-40 bg-[#22183150]',
+          'data-[state=open]:animate-[qa-fade-in_140ms_ease-out]',
+        )}
+      />
       <DialogPrimitive.Content
         className={cn(
-          'fixed left-1/2 top-1/2 z-50 max-h-[85dvh] w-[min(36rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-line bg-surface shadow-panel',
+          'fixed top-1/2 left-1/2 z-50 flex max-h-[87dvh] w-[calc(100%-24px)] max-w-[660px] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden',
+          'rounded-[14px] border border-line bg-paper shadow-dialog outline-none',
+          'data-[state=open]:animate-[qa-dialog-in_160ms_ease-out]',
           className,
         )}
+        onOpenAutoFocus={(e) => {
+          // 原型：聚焦 body 第一个输入/select/textarea，没有则第一个按钮
+          e.preventDefault()
+          const content = e.currentTarget as HTMLElement | null
+          if (!content) return
+          const first =
+            content.querySelector<HTMLElement>('.dialog-body input:not([type=hidden]), .dialog-body textarea, .dialog-body select') ??
+            content.querySelector<HTMLElement>('.dialog-body [autofocus]') ??
+            content.querySelector<HTMLElement>('.dialog-body button')
+          first?.focus({ preventScroll: true })
+        }}
         {...props}
       >
-        {children}
-        <DialogPrimitive.Close asChild>
-          <Button
-            variant="ghost"
-            size="iconSm"
-            aria-label="关闭"
-            className="absolute right-3.5 top-3.5 text-muted"
-          >
-            <X />
-          </Button>
-        </DialogPrimitive.Close>
+        <div className="dialog-head sticky top-0 z-2 flex shrink-0 items-center justify-between gap-[12px] border-b border-line bg-paper px-[16px] py-[12px]">
+          <DialogPrimitive.Title className="text-[1.19rem] font-bold tracking-[-0.017em]">
+            {title}
+          </DialogPrimitive.Title>
+          <DialogPrimitive.Close asChild>
+            <Button variant="ghost" size="icon" aria-label="关闭">
+              <Icon name="close" />
+            </Button>
+          </DialogPrimitive.Close>
+        </div>
+        <div className="dialog-body min-h-0 flex-1 overflow-auto p-[16px]">{children}</div>
       </DialogPrimitive.Content>
     </DialogPrimitive.Portal>
   )
 }
 
-function DialogHeader({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn('flex flex-col gap-1 border-b border-line px-5 py-4 pr-12', className)} {...props} />
-}
-
-function DialogTitle({ className, ...props }: React.ComponentProps<typeof DialogPrimitive.Title>) {
-  return <DialogPrimitive.Title className={cn('text-base font-semibold text-ink', className)} {...props} />
-}
-
-function DialogDescription({ className, ...props }: React.ComponentProps<typeof DialogPrimitive.Description>) {
-  return <DialogPrimitive.Description className={cn('text-[13px] text-muted', className)} {...props} />
-}
-
-function DialogBody({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn('px-5 py-4', className)} {...props} />
-}
-
-function DialogFooter({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn('flex items-center justify-end gap-2 px-5 pb-5', className)} {...props} />
-}
-
-export {
-  Dialog,
-  DialogTrigger,
-  DialogClose,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogBody,
-  DialogFooter,
-}
-
-/** 通用确认对话框 */
-export function ConfirmDialog({
-  open,
-  onOpenChange,
-  title,
-  description,
-  confirmText = '确认',
-  cancelText = '取消',
-  danger,
-  requireText,
-  onConfirm,
-  loading,
-}: {
-  open: boolean
-  onOpenChange: (v: boolean) => void
-  title: string
-  description?: React.ReactNode
-  confirmText?: string
-  cancelText?: string
-  danger?: boolean
-  /** 需要输入匹配文本才能确认（删除资产等危险操作） */
-  requireText?: string
-  onConfirm: () => void
-  loading?: boolean
-}) {
-  const [text, setText] = React.useState('')
-  React.useEffect(() => {
-    if (open) setText('')
-  }, [open])
-  const ok = !requireText || text === requireText
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="w-[min(28rem,calc(100vw-2rem))]">
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          {description && <DialogDescription asChild><div>{description}</div></DialogDescription>}
-        </DialogHeader>
-        <DialogBody className="grid gap-4">
-          {requireText && (
-            <div className="grid gap-1.5">
-              <p className="text-[13px]">
-                请输入 <b className="tnum">{requireText}</b> 以确认：
-              </p>
-              <input
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                className="h-8.5 w-full rounded-lg border border-line bg-surface px-2.5 text-[13px]"
-                placeholder={requireText}
-              />
-            </div>
-          )}
-        </DialogBody>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>{cancelText}</Button>
-          <Button
-            variant={danger ? 'danger' : 'default'}
-            disabled={!ok || loading}
-            onClick={onConfirm}
-          >
-            {loading ? '处理中…' : confirmText}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  )
+/** 原型 .dialog-actions：flex-end、gap 8px、可换行 */
+export function DialogActions({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
+  return <div className={cn('dialog-actions flex flex-wrap justify-end gap-[8px]', className)} {...props} />
 }

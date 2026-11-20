@@ -1,8 +1,11 @@
+/*
+ * fetch 客户端：信封解包、JWT、Idempotency-Key、download、401 统一登出。
+ * B/C/D 队友统一用 `api.get/post/patch/put/del`，不要自己 fetch。
+ */
 import type { Envelope } from '@/types/api'
+import { useAppStore } from '@/store/app'
 
 export const API_BASE = '/pandaApi/agent_quant/api'
-const TOKEN_KEY = 'qa.token'
-const USER_KEY = 'qa.user'
 
 export class ApiError extends Error {
   code: number
@@ -15,38 +18,12 @@ export class ApiError extends Error {
   }
 }
 
+/** 从 zustand store 同步读 token（store 不反向依赖 api，无循环） */
 export function getToken(): string | null {
-  return localStorage.getItem(TOKEN_KEY)
+  return useAppStore.getState().token
 }
 
-export function setAuth(token: string, user: { id: string; username: string }) {
-  localStorage.setItem(TOKEN_KEY, token)
-  localStorage.setItem(USER_KEY, JSON.stringify(user))
-}
-
-export function clearAuth() {
-  localStorage.removeItem(TOKEN_KEY)
-  localStorage.removeItem(USER_KEY)
-}
-
-export function getStoredUser(): { id: string; username: string } | null {
-  try {
-    const raw = localStorage.getItem(USER_KEY)
-    return raw ? (JSON.parse(raw) as { id: string; username: string }) : null
-  } catch {
-    return null
-  }
-}
-
-export interface RequestOptions {
-  method?: string
-  query?: Record<string, string | number | boolean | null | undefined>
-  body?: unknown
-  idempotencyKey?: string
-  signal?: AbortSignal
-}
-
-function buildQuery(query: RequestOptions['query']): string {
+function buildQuery(query: Record<string, string | number | boolean | null | undefined> | undefined): string {
   if (!query) return ''
   const params = new URLSearchParams()
   for (const [k, v] of Object.entries(query)) {
@@ -56,9 +33,12 @@ function buildQuery(query: RequestOptions['query']): string {
   return s ? `?${s}` : ''
 }
 
-let unauthorizedHandler: (() => void) | null = null
-export function onUnauthorized(fn: () => void) {
-  unauthorizedHandler = fn
+export interface RequestOptions {
+  method?: string
+  query?: Record<string, string | number | boolean | null | undefined>
+  body?: unknown
+  idempotencyKey?: string
+  signal?: AbortSignal
 }
 
 export async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
@@ -83,10 +63,11 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
   }
 
   if (res.status === 401) {
-    clearAuth()
-    unauthorizedHandler?.()
+    useAppStore.getState().logout()
     throw new ApiError('登录已过期，请重新登录', 40101, 401)
   }
+
+  if (res.status === 204) return undefined as T
 
   let envelope: Envelope<T>
   try {
@@ -111,30 +92,42 @@ export const api = {
   del: <T>(path: string, query?: RequestOptions['query']) => request<T>(path, { method: 'DELETE', query }),
 }
 
-/** 下载文件（CSV/PDF/xlsx/日志等），带认证，业务错误时抛 ApiError */
-export async function downloadFile(path: string, filename: string, query?: RequestOptions['query']): Promise<void> {
+/** 认证下载（CSV/PDF/xlsx 等）：带 Bearer，业务错误时解析信封抛 ApiError */
+export async function downloadFile(
+  path: string,
+  filename: string,
+  query?: RequestOptions['query'],
+): Promise<void> {
   const url = (path.startsWith('/pandaApi') ? path : `${API_BASE}${path}`) + buildQuery(query)
   const headers: Record<string, string> = {}
   const token = getToken()
   if (token) headers.Authorization = `Bearer ${token}`
-  let res: Response
-  try {
-    res = await fetch(url, { headers })
-  } catch {
-    throw new ApiError('网络错误：无法连接到服务', -1, 0)
-  }
+  const res = await fetch(url, { headers })
   if (!res.ok) {
-    let msg = `下载失败（HTTP ${res.status}）`
+    let message = `下载失败（HTTP ${res.status}）`
     try {
-      const j = (await res.json()) as Envelope<unknown>
-      if (j.code !== 0) msg = j.message
-    } catch { /* ignore */ }
-    throw new ApiError(msg, 50001, res.status)
+      const env = (await res.json()) as Envelope<unknown>
+      if (env.code !== 0) message = env.message
+    } catch {
+      /* 非 JSON 响应 */
+    }
+    throw new ApiError(message, -1, res.status)
   }
   const blob = await res.blob()
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(blob)
-  a.download = filename
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(a.href), 5_000)
+  const objectUrl = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = objectUrl
+  link.download = filename
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
+}
+
+/** 浏览器端导出文本（原型 core.js download 行为） */
+export function downloadText(filename: string, contents: string, type = 'text/csv;charset=utf-8') {
+  const url = URL.createObjectURL(new Blob([contents], { type }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
