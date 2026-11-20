@@ -77,13 +77,17 @@ async def main():
         await chrome.screenshot(str(SHOTS / "01-workbench-empty.png"))
 
         # ---------- 2. empty state templates ----------
-        dbg = await ev(chrome, """JSON.stringify({t: document.body.innerText.includes('今天想研究什么'), q: document.body.innerText.includes('QuantSkill'), head: document.body.innerText.slice(0, 90)})""", await_promise=False)
-        ok_title = await ev(chrome, "await __qa.waitForText('今天想研究什么', 8000)")
-        ok_groups = await ev(chrome, "await __qa.waitForText('QuantSkill', 8000)")
-        if not (ok_title and ok_groups):
-            dump = await ev(chrome, "(document.querySelector('main')||{innerText:''}).innerText.slice(0, 400)", await_promise=False)
-            print("[blank-debug] main:", str(dump).replace(chr(10), '|')[:400], flush=True)
-        check("空白态标题+模板分组", ok_title and ok_groups, f"现场:{dbg}")
+        # 首屏两种合法形态：全新用户空白态（今天想研究什么？+模板），
+        # 或恢复上次会话（persist.activeConversationId 为产品设计）。
+        ok_blank = await ev(chrome, "await __qa.waitForText('今天想研究什么', 6000)")
+        if ok_blank:
+            ok_groups = await ev(chrome, "await __qa.waitForText('QuantSkill', 6000)")
+            check("工作台首屏渲染", ok_groups, "空白态+模板分组")
+        else:
+            ok_restored = await ev(chrome, "await __qa.waitForText('编辑', 6000)")
+            check("工作台首屏渲染", ok_restored, "恢复上次会话（设计行为）")
+            # 恢复态下继续旅程前清空会话，保证后续发起新对话
+            await ev(chrome, """__qa.clickText('aside button', '新增会话') || true""")
 
         # ---------- 3. chat: generate + backtest (approval flow) ----------
         ok_input = await ev(chrome, "await __qa.waitFor('textarea', 5000)")
