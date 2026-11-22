@@ -12,7 +12,7 @@ import httpx
 import pytest
 
 GATEWAY = "http://127.0.0.1:8000"
-API = GATEWAY + "/pandaApi/agent_quant/api"
+API = GATEWAY + "/quantApi/agent_quant/api"
 
 STRATEGY_CODE = '''STRATEGY_PARAMS = {"fast": 5, "slow": 20, "symbols": ["600519.SH"]}
 
@@ -143,6 +143,6 @@ def test_simulation_chain(client):
                                                           "name": "冒烟仿真", "init_cash": 200000}).json()["data"]["id"]
     assert client.post(API + f"/simulation-accounts/{aid}/start").json()["code"] == 0
     time.sleep(12)
-    funds = client.get(f"/pandaApi/poc/trade/simulation-accounts/{aid}/funds").json()["data"]
+    funds = client.get(f"/quantApi/poc/trade/simulation-accounts/{aid}/funds").json()["data"]
     assert funds["netValue"] >= 0.99
     assert client.post(API + f"/simulation-accounts/{aid}/stop").json()["code"] == 0

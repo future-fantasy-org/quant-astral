@@ -323,7 +323,7 @@ export function useWorkbench(): WorkbenchApi {
     appliedSeqRef.current = 0 // 新 run 事件 seq 从 1 开始
     setRunning({ runId })
     sseRef.current = connectSSE<RunEvent>(
-      `/pandaApi/agent_quant/api/chat/runs/${runId}/events`,
+      `/quantApi/agent_quant/api/chat/runs/${runId}/events`,
       handlersRef,
     )
   }, [])
@@ -364,7 +364,7 @@ export function useWorkbench(): WorkbenchApi {
         if (act) {
           setRunning({ runId: act.run_id })
           sseRef.current = connectSSE<RunEvent>(
-            `/pandaApi/agent_quant/api/chat/runs/${act.run_id}/events`,
+            `/quantApi/agent_quant/api/chat/runs/${act.run_id}/events`,
             handlersRef,
           )
         }

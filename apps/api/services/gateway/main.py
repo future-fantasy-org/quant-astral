@@ -21,9 +21,9 @@ SIMULATION = svc_url(PORT_SIMULATION)
 
 # route table: (path_prefix -> upstream base)
 ROUTES = [
-    (TRADE_PREFIX := "/pandaApi/poc/trade", SIMULATION),
-    ("/pandaApi/systemMessage", RESEARCH),
-    ("/pandaApi/userWallet", RESEARCH),
+    (TRADE_PREFIX := "/quantApi/poc/trade", SIMULATION),
+    ("/quantApi/systemMessage", RESEARCH),
+    ("/quantApi/userWallet", RESEARCH),
     (API_PREFIX + "/chat", AGENT),
     (API_PREFIX + "/quant-skills", AGENT),
     (API_PREFIX + "/quant-skill-runs", AGENT),
@@ -104,7 +104,7 @@ async def proxy(request: Request) -> Response:
         return err_response(50301, f"上游服务不可达 ({path.split('/')[3] if path.count('/') > 3 else 'service'}): {e}")
 
 
-@app.api_route("/pandaApi/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
+@app.api_route("/quantApi/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
 async def panda_proxy(rest: str, request: Request):
     return await proxy(request)
 

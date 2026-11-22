@@ -36,7 +36,7 @@ INTERNAL_TOKEN = __import__("os").environ.get("QA_INTERNAL_TOKEN", "")
 
 def _klines(symbol, limit):
     for market in ("stock", "futures", "index"):
-        url = (MARKET_URL + "/pandaApi/agent_quant/api/market/klines?"
+        url = (MARKET_URL + "/quantApi/agent_quant/api/market/klines?"
                + urllib.parse.urlencode({"market": market, "symbol": symbol, "period": "1d", "limit": limit}))
         req = urllib.request.Request(url, headers={"X-Internal-Token": INTERNAL_TOKEN})
         try:

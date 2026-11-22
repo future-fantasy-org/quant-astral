@@ -1,4 +1,4 @@
-"""Trading-side simulation data endpoints (/pandaApi/poc/trade prefix)."""
+"""Trading-side simulation data endpoints (/quantApi/poc/trade prefix)."""
 from __future__ import annotations
 
 import io

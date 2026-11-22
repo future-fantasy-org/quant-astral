@@ -51,7 +51,7 @@ COST_LLM_CALL = 5
 SIM_MAX_ACCOUNTS = 5
 TUNING_MAX_CANDIDATES = 63
 
-API_PREFIX = "/pandaApi/agent_quant/api"
-TRADE_PREFIX = "/pandaApi/poc/trade/simulation-accounts"
-SYSTEM_MSG_PREFIX = "/pandaApi/systemMessage"
-WALLET_PREFIX = "/pandaApi/userWallet"
+API_PREFIX = "/quantApi/agent_quant/api"
+TRADE_PREFIX = "/quantApi/poc/trade/simulation-accounts"
+SYSTEM_MSG_PREFIX = "/quantApi/systemMessage"
+WALLET_PREFIX = "/quantApi/userWallet"

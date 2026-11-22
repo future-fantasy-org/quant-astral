@@ -9,13 +9,13 @@ export async function refreshBadges() {
   const store = useAppStore.getState()
   if (!store.token) return
   try {
-    const wallet = await api.get<Wallet>('/pandaApi/userWallet/myWallet')
+    const wallet = await api.get<Wallet>('/quantApi/userWallet/myWallet')
     useAppStore.getState().setCredits(wallet.computingPower)
   } catch {
     /* 静默：角标失败不打扰 */
   }
   try {
-    const summary = await api.get<UnreadSummary>('/pandaApi/systemMessage/summary')
+    const summary = await api.get<UnreadSummary>('/quantApi/systemMessage/summary')
     useAppStore.getState().setUnreadCount(summary.unreadCount)
   } catch {
     /* 静默 */

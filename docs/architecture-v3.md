@@ -7,7 +7,7 @@
 
 ```
 浏览器 (apps/web :5173)
-   │  /pandaApi/**（契约不变）
+   │  /quantApi/**（契约不变）
    ▼
 gateway :8000 ──按路径前缀代理──┬─ market      :8101   行情数据服务
                                ├─ research    :8102   用户/资产/运行/调优/通知/钱包
@@ -21,12 +21,12 @@ gateway :8000 ──按路径前缀代理──┬─ market      :8101   行情
 
 | 服务 | 端口 | 数据库 | 职责 | 对外路径（经网关） |
 | --- | --- | --- | --- | --- |
-| gateway | 8000 | 无 | 路由代理（含 SSE 透传）、CORS、JWT 校验、健康聚合 | /pandaApi/**、/healthz |
-| market | 8101 | market.sqlite3 | 标的清单、日/分钟 K、快照、盘口、上下文、交易日历；akshare 适配 + 合成兜底 + 行情缓存 | /pandaApi/agent_quant/api/market/** |
+| gateway | 8000 | 无 | 路由代理（含 SSE 透传）、CORS、JWT 校验、健康聚合 | /quantApi/**、/healthz |
+| market | 8101 | market.sqlite3 | 标的清单、日/分钟 K、快照、盘口、上下文、交易日历；akshare 适配 + 合成兜底 + 行情缓存 | /quantApi/agent_quant/api/market/** |
 | research | 8102 | quant-astral.sqlite3 | 用户/注册登录(JWT)、策略、因子、版本、运行记录与历史、调优任务、通知、钱包、幂等、审计 | /auth/**、/strategy/**、/factor/**、/strategy-runs/**、/factor-runs/**、/strategy-parameter-tunings/**、/run-history/**、systemMessage、userWallet |
 | execution | 8103 | 无（无状态） | 沙箱子进程执行回测/因子分析；行情从 market 拉；进度/结果回调 research | 无（纯内部 /int/execute、/int/execute/factor） |
 | agent | 8104 | chat.sqlite3 | 会话、消息、AgentRun、SSE 事件、审批、模板、转写、QuantSkill 执行 | /chat/**、/quant-skills/**、/quant-skill-runs/** |
-| simulation | 8105 | sim.sqlite3 | 仿真账户、状态机、加速撮合、交易数据、绩效、日报 | /simulation-accounts/**、/pandaApi/poc/trade/** |
+| simulation | 8105 | sim.sqlite3 | 仿真账户、状态机、加速撮合、交易数据、绩效、日报 | /simulation-accounts/**、/quantApi/poc/trade/** |
 
 ### 关键决策（ADR 摘要）
 

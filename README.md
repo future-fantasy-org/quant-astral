@@ -46,7 +46,7 @@ bash scripts/stop.sh                      # 停止
 ../../.venv/bin/python -m pytest services/agent -q --run-llm       # 真实 Agnes LLM 用例
 
 # 前端（契约未变，无需改动）
-cd apps/web && pnpm dev    # http://localhost:5173，/pandaApi 代理到 :8000
+cd apps/web && pnpm dev    # http://localhost:5173，/quantApi 代理到 :8000
 ```
 
 演示账号：`demo / demo123`。数据库：research=`quant-astral.sqlite3`、market=`market.sqlite3`、

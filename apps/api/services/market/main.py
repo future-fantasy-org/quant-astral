@@ -1,7 +1,7 @@
 """market service (v3) — akshare real data + SQLite cache + synthetic fallback.
 
 External routes are mounted at the FULL gateway path
-(/pandaApi/agent_quant/api/market/**) because the gateway forwards paths
+(/quantApi/agent_quant/api/market/**) because the gateway forwards paths
 verbatim; internal routes live under /int/** (X-Internal-Token).
 """
 from __future__ import annotations
@@ -34,7 +34,7 @@ app.add_exception_handler(Exception, env.unhandled_error_handler)
 
 cache = MarketCache()
 
-EXT = config.API_PREFIX  # /pandaApi/agent_quant/api
+EXT = config.API_PREFIX  # /quantApi/agent_quant/api
 _PERIODS = ("1m", "5m", "15m", "60m", "1d", "1w", "1M")
 _MINUTE_PERIODS = ("1m", "5m", "15m", "60m")
 

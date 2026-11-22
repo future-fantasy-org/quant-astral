@@ -84,8 +84,8 @@ def h(client):
     return {"Authorization": f"Bearer {issue_jwt('u1', 'tester')}"}
 
 
-A = "/pandaApi/agent_quant/api"
-T = "/pandaApi/poc/trade/simulation-accounts"
+A = "/quantApi/agent_quant/api"
+T = "/quantApi/poc/trade/simulation-accounts"
 
 
 def test_account_lifecycle(client, h):

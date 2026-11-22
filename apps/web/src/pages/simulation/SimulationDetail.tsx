@@ -1,6 +1,6 @@
 /*
  * 仿真盘详情页（/simulation/:id）——对齐 prototype/sol-6.2 market.js 仿真详情 +
- * 契约 §6 交易数据（/pandaApi/poc/trade/simulation-accounts/{id}/**）与绩效分析。
+ * 契约 §6 交易数据（/quantApi/poc/trade/simulation-accounts/{id}/**）与绩效分析。
  * 控制条（启动/停止/重启/编辑/删除）+ 资金摘要（股票/期货卡组）+ 分钟权益曲线 +
  * tabs 持仓|委托|成交|日志|策略源码 + 绩效分析（净值回撤双图、指标表、月度热力、归因）。
  */
@@ -512,7 +512,7 @@ export default function SimulationDetailPage() {
   const [editOpen, setEditOpen] = React.useState(false)
   const [deleteOpen, setDeleteOpen] = React.useState(false)
 
-  const tradeBase = `/pandaApi/poc/trade/simulation-accounts/${id ?? ''}`
+  const tradeBase = `/quantApi/poc/trade/simulation-accounts/${id ?? ''}`
 
   const loadDetail = React.useCallback(async () => {
     if (!id) return

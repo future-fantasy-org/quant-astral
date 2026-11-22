@@ -22,7 +22,7 @@ from services.research import main as research_main
 from services.research import runs_service
 
 
-P = "/pandaApi/agent_quant/api"  # research mounts contract routes under the gateway prefix
+P = "/quantApi/agent_quant/api"  # research mounts contract routes under the gateway prefix
 INTERNAL = {"X-Internal-Token": os.getenv("QA_INTERNAL_TOKEN", "dev-internal")}
 
 STRATEGY_CODE = '''STRATEGY_PARAMS = {
@@ -186,11 +186,11 @@ def test_backtest_via_execution_callback(client, h):
     equity_before = d["equity"]
 
     # notification produced
-    n = client.get("/pandaApi/systemMessage/summary", headers=h).json()["data"]
+    n = client.get("/quantApi/systemMessage/summary", headers=h).json()["data"]
     assert n["unreadCount"] >= 1
 
     # wallet was charged for the backtest
-    w = client.get("/pandaApi/userWallet/myWallet", headers=h).json()["data"]
+    w = client.get("/quantApi/userWallet/myWallet", headers=h).json()["data"]
     assert w["computingPower"] < 10000
 
     # snapshot invariant: change code, old run unchanged

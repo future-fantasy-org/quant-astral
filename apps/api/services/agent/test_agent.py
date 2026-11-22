@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from qalib import config as qconfig  # noqa: E402
 
-PREFIX = "/pandaApi/agent_quant/api"
+PREFIX = "/quantApi/agent_quant/api"
 AUTH = {"X-Internal-Token": "dev-internal", "X-User-Id": "u_agent_test", "X-Username": "agenttester"}
 
 

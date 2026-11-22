@@ -1,7 +1,7 @@
 /*
  * 算力 —— 对齐 prototype/sol-6.2/app.js pages.credits：
  * 可用算力卡（muted 标签 + 大数字）+ 明细表（时间/任务/算力变动[/余额]）。
- * 数据：GET /pandaApi/userWallet/myWallet；GET /pandaApi/userWallet/ledger?offset&limit。
+ * 数据：GET /quantApi/userWallet/myWallet；GET /quantApi/userWallet/ledger?offset&limit。
  * delta 负数红色 −（U+2212），正数绿色 +；余额变化同步 store.credits（侧栏角标）。
  */
 import { useCallback, useEffect, useState } from 'react'
@@ -48,8 +48,8 @@ export default function CreditsPage() {
     setError(null)
     try {
       const [w, ledger] = await Promise.all([
-        offset === 0 ? api.get<Wallet>('/pandaApi/userWallet/myWallet') : Promise.resolve(null),
-        api.get<Page<LedgerEntry>>('/pandaApi/userWallet/ledger', { offset, limit: PAGE_SIZE }),
+        offset === 0 ? api.get<Wallet>('/quantApi/userWallet/myWallet') : Promise.resolve(null),
+        api.get<Page<LedgerEntry>>('/quantApi/userWallet/ledger', { offset, limit: PAGE_SIZE }),
       ])
       if (w) {
         setWallet(w)

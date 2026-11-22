@@ -1,7 +1,7 @@
 /*
  * 通知 —— 对齐 prototype/sol-6.2/app.js pages.notifications：
  * page-head（未读数副标题 + 全部标为已读）+ 全部/未读 tab + 通知卡列表（未读徽标/查看运行）。
- * 数据：GET /pandaApi/systemMessage/getMessages?pageNo&pageSize；POST markRead {ids|[..]|'all'}；
+ * 数据：GET /quantApi/systemMessage/getMessages?pageNo&pageSize；POST markRead {ids|[..]|'all'}；
  * 「查看运行」标已读后跳 /history；已读动作同步 store.unreadCount（侧栏徽标）。
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -47,7 +47,7 @@ export default function NotificationsPage() {
     pageNo === 1 ? setLoading(true) : setLoadingMore(true)
     setError(null)
     try {
-      const data = await api.get<Page<NoticeItem>>('/pandaApi/systemMessage/getMessages', {
+      const data = await api.get<Page<NoticeItem>>('/quantApi/systemMessage/getMessages', {
         pageNo,
         pageSize: PAGE_SIZE,
       })
@@ -72,7 +72,7 @@ export default function NotificationsPage() {
   }, [load])
 
   const markRead = async (ids: string[] | 'all') => {
-    await api.post('/pandaApi/systemMessage/markRead', { ids })
+    await api.post('/quantApi/systemMessage/markRead', { ids })
     await refreshBadges() // 同步侧栏/标题未读徽标
   }
 

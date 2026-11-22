@@ -273,7 +273,7 @@ stateDiagram-v2
 
 ### 7.1 接口约定
 
-面向网页的业务 API 可使用 `/pandaApi/agent_quant/api` 作为统一入口，按资源组织。列表使用 `offset`、`limit` 或明确的游标；参数含义、默认值、最大值与排序规则应在接口契约中声明。所有资源访问都在服务端校验所属关系和权限，不依赖前端隐藏按钮。
+面向网页的业务 API 可使用 `/quantApi/agent_quant/api` 作为统一入口，按资源组织。列表使用 `offset`、`limit` 或明确的游标；参数含义、默认值、最大值与排序规则应在接口契约中声明。所有资源访问都在服务端校验所属关系和权限，不依赖前端隐藏按钮。
 
 响应建议统一包含数据、可机器识别的错误代码、面向用户的消息、请求追踪标识；分页应提供总量或 `has_more`。错误区分参数错误、未认证、无权限、冲突、额度不足、资源不存在、数据不足、超时和服务不可用。敏感凭据不进入日志、错误消息或可下载报告。
 
@@ -490,7 +490,7 @@ stateDiagram-v2
 
 ### 7.7 仿真账户数据接口
 
-仿真账户的策略绑定与启停控制使用 7.6 的业务接口；资金、持仓和交易查询可由交易数据接口提供。以下路径以 `/pandaApi/poc/trade/simulation-accounts/{simulation_account_id}` 为前缀，返回数据按用户及仿真账户授权。响应通常包含 `code`、`message`、`data` 和时间戳；客户端必须检查业务状态，不能只凭 HTTP 状态判断成功。
+仿真账户的策略绑定与启停控制使用 7.6 的业务接口；资金、持仓和交易查询可由交易数据接口提供。以下路径以 `/quantApi/poc/trade/simulation-accounts/{simulation_account_id}` 为前缀，返回数据按用户及仿真账户授权。响应通常包含 `code`、`message`、`data` 和时间戳；客户端必须检查业务状态，不能只凭 HTTP 状态判断成功。
 
 研究侧 `GET /simulation-accounts/{simulation_account_id}` 返回 `id`、`strategy_id`、`version_id`、`run_id`、`market`、`name`、`init_cash`、策略及版本名称、版本号和时间；交易侧 `GET /` 返回 `simulationAccountId`、`market`、`accountName`、`strategyName`、`strategyInfo`、`status`、`errorMessage` 及时间。前者的 `id` 与后者的 `simulationAccountId` 对应；运行状态取交易侧记录，字段命名及响应包装各自独立。
 
@@ -519,7 +519,7 @@ stateDiagram-v2
 
 ### 7.9 行情查询接口
 
-以下接口相对于 `/pandaApi/agent_quant/api`。行情数据应标识市场、标的、交易日和更新时间；价格、量、金额与百分比的单位应由正式契约明确，并对缺失字段提供空值语义。
+以下接口相对于 `/quantApi/agent_quant/api`。行情数据应标识市场、标的、交易日和更新时间；价格、量、金额与百分比的单位应由正式契约明确，并对缺失字段提供空值语义。
 
 | 方法与路径 | 请求参数 | 主要响应 |
 | --- | --- | --- |
@@ -541,7 +541,7 @@ stateDiagram-v2
 
 ### 7.10 通知与工作台偏好
 
-通知查询使用独立的主站接口前缀 `/pandaApi/systemMessage`，不能假定与研究任务使用同一种响应结构：
+通知查询使用独立的主站接口前缀 `/quantApi/systemMessage`，不能假定与研究任务使用同一种响应结构：
 
 | 方法与路径 | 输入 | 主要响应与用途 |
 | --- | --- | --- |
@@ -550,7 +550,7 @@ stateDiagram-v2
 
 通知接口的状态、删除标记及分页终止规则应由正式契约定义。任务状态与账单变化可产生通知，但已读状态只影响用户提示，不能修改任务或账务记录；批量已读应具备幂等语义。工作台主题和字号为用户偏好，立即应用并持久化，作用域独立于主站账户设置；偏好存储方式可按部署环境选择。
 
-侧栏算力余额可通过独立的 `GET /pandaApi/userWallet/myWallet` 读取，响应采用 `code`、`message`、`data`、`timestamp` 包装。钱包数据包括 `computingPower`、`freeBalance`、`rechargeBalance`、`giftBalance`、`subscriptionBalance`、`debt` 和到期信息等字段；展示余额时检查业务状态并明确余额时间，不能将通知条数或任务状态当作账务结果。不同余额的叠加、优先扣减、到期和退款规则必须由钱包契约定义，客户端不根据字段名称自行计算可用额度。运行完成、取消或失败后的余额变化应重新读取钱包，账单明细以账务系统为准。
+侧栏算力余额可通过独立的 `GET /quantApi/userWallet/myWallet` 读取，响应采用 `code`、`message`、`data`、`timestamp` 包装。钱包数据包括 `computingPower`、`freeBalance`、`rechargeBalance`、`giftBalance`、`subscriptionBalance`、`debt` 和到期信息等字段；展示余额时检查业务状态并明确余额时间，不能将通知条数或任务状态当作账务结果。不同余额的叠加、优先扣减、到期和退款规则必须由钱包契约定义，客户端不根据字段名称自行计算可用额度。运行完成、取消或失败后的余额变化应重新读取钱包，账单明细以账务系统为准。
 
 ## 8. 数据与计算
 

@@ -12,7 +12,7 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 5173,
     proxy: {
-      '/pandaApi': {
+      '/quantApi': {
         target: 'http://127.0.0.1:8000',
         changeOrigin: true,
         // 后端 SSE + 立即跟随的第二个请求在同一上游 socket 上会被 h11 流水线卡死；

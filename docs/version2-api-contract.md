@@ -4,7 +4,7 @@
 
 ## 0. 全局约定
 
-- 统一入口：`/pandaApi/agent_quant/api`（下文路径均相对该前缀）；仿真交易数据接口前缀 `/pandaApi/poc/trade/simulation-accounts/{id}`；通知 `/pandaApi/systemMessage`；钱包 `/pandaApi/userWallet/myWallet`。
+- 统一入口：`/quantApi/agent_quant/api`（下文路径均相对该前缀）；仿真交易数据接口前缀 `/quantApi/poc/trade/simulation-accounts/{id}`；通知 `/quantApi/systemMessage`；钱包 `/quantApi/userWallet/myWallet`。
 - 统一响应信封：`{"code": 0, "message": "ok", "data": <payload>, "request_id": "<uuid>", "timestamp": <epoch_ms>}`。`code=0` 成功；非 0 见错误码表。HTTP 状态码与业务 code 并存，前端必须检查业务 code。
 - 分页：请求 `offset`、`limit`（默认 20，最大 100）；响应 `{"items": [...], "total": n, "has_more": bool, "next_offset": n|null}`。
 - 认证：`Authorization: Bearer <token>`。`POST /auth/register` `{username,password}`、`POST /auth/login` 返回 `{token, user}`；注册即创建并返回 token。所有资源按 user_id 隔离。测试与开发种子用户 `demo/demo123`。
@@ -109,7 +109,7 @@
 - `POST /simulation-accounts` `{strategy_id, version_id, name?, init_cash>0}` → `{id, status:"stopped"}`；校验版本归属、市场能力（ETF 不可选）、额度（每用户 ≤5 个）。
 - `GET /simulation-accounts?offset&limit` → 列表 `{id, name, market, strategy_name, version_number, status, updated_at}`；`GET/PATCH /simulation-accounts/{id}`（PATCH：name、version_id 切换需 stopped）；`DELETE /simulation-accounts/{id}?confirm_name=`。
 - `POST .../start|stop|restart` → `{status, requested}`；状态机按 §0；启动后**加速模拟时钟**（每真实秒推进 60 个合成分钟 bar）驱动策略版本代码逐 bar 执行，模拟撮合产生订单/成交。
-- 交易数据（前缀 `/pandaApi/poc/trade/simulation-accounts/{id}`，同样信封）：
+- 交易数据（前缀 `/quantApi/poc/trade/simulation-accounts/{id}`，同样信封）：
   - `GET /funds` 股票：`{availableFunds, frozenCapital, marketValue, totalProfit, totalCommission, netValue, t1SellableMarketValue}`；期货：`{availableFunds, margin, marginRatio, contractLeverage, longMarketValue, shortMarketValue, netExposureRatio, holdingPnl}`。
   - `GET /positions` `{items:[{symbol, volume, sellable, tdPosition, ydPosition, frozenPosition, costPrice, lastPrice, marketValue, floatPnl}]}`（期货加 `direction, margin, holdPnl`）。
   - `GET /orders?scope&skip&count`、`GET /trades?scope&skip&count`（字段按产品文档 §7.7）。
@@ -137,8 +137,8 @@
 
 ## 8. 全局能力
 
-- 通知：`GET /pandaApi/systemMessage/summary` → `{unreadCount}`；`GET /getMessages?pageNo&pageSize` → `{items:[{id,title,content,type,status,createdAt}]}`；`POST /markRead` `{ids?|"all"}`。任务完成/取消产生通知。
-- 钱包：`GET /pandaApi/userWallet/myWallet` → 信封 data：`{computingPower:10000, freeBalance, rechargeBalance, giftBalance, subscriptionBalance, debt:0, updated_at}`；每次运行扣减固定算力（回测 50、分析 30、调优 20/候选、LLM 5/次），不足返回 41001；运行结束重读钱包反映扣减。
+- 通知：`GET /quantApi/systemMessage/summary` → `{unreadCount}`；`GET /getMessages?pageNo&pageSize` → `{items:[{id,title,content,type,status,createdAt}]}`；`POST /markRead` `{ids?|"all"}`。任务完成/取消产生通知。
+- 钱包：`GET /quantApi/userWallet/myWallet` → 信封 data：`{computingPower:10000, freeBalance, rechargeBalance, giftBalance, subscriptionBalance, debt:0, updated_at}`；每次运行扣减固定算力（回测 50、分析 30、调优 20/候选、LLM 5/次），不足返回 41001；运行结束重读钱包反映扣减。
 - 偏好：前端本地存储（theme/fontSize），不调用后端。
 - 审计：状态转移写 `audit_log` 表（内存查询接口可无）。
 

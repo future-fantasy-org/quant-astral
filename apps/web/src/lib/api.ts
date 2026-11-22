@@ -5,7 +5,7 @@
 import type { Envelope } from '@/types/api'
 import { useAppStore } from '@/store/app'
 
-export const API_BASE = '/pandaApi/agent_quant/api'
+export const API_BASE = '/quantApi/agent_quant/api'
 
 export class ApiError extends Error {
   code: number
@@ -42,7 +42,7 @@ export interface RequestOptions {
 }
 
 export async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
-  const url = path.startsWith('http') || path.startsWith('/pandaApi') ? path : `${API_BASE}${path}`
+  const url = path.startsWith('http') || path.startsWith('/quantApi') ? path : `${API_BASE}${path}`
   const headers: Record<string, string> = {}
   const token = getToken()
   if (token) headers.Authorization = `Bearer ${token}`
@@ -98,7 +98,7 @@ export async function downloadFile(
   filename: string,
   query?: RequestOptions['query'],
 ): Promise<void> {
-  const url = (path.startsWith('/pandaApi') ? path : `${API_BASE}${path}`) + buildQuery(query)
+  const url = (path.startsWith('/quantApi') ? path : `${API_BASE}${path}`) + buildQuery(query)
   const headers: Record<string, string> = {}
   const token = getToken()
   if (token) headers.Authorization = `Bearer ${token}`

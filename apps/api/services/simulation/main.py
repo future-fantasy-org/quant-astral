@@ -1,8 +1,8 @@
 """Simulation service :8105 — simulation accounts, state machine, trading data.
 
 Owns two route groups:
-  - /pandaApi/agent_quant/api/simulation-accounts/**   (research-prefix style; gateway routes it here)
-  - /pandaApi/poc/trade/simulation-accounts/{id}/**    (trade data)
+  - /quantApi/agent_quant/api/simulation-accounts/**   (research-prefix style; gateway routes it here)
+  - /quantApi/poc/trade/simulation-accounts/{id}/**    (trade data)
 """
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ async def _ve(_r, exc: RequestValidationError):
 from . import accounts_api, trade_api  # noqa: E402
 
 app.include_router(accounts_api.router, prefix=API_PREFIX)
-app.include_router(trade_api.router)  # carries its own /pandaApi/poc/trade prefix
+app.include_router(trade_api.router)  # carries its own /quantApi/poc/trade prefix
 
 
 @app.get("/healthz")
