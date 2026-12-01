@@ -9,12 +9,14 @@ from qalib.envelope import ApiError, api_error_handler, ok, unhandled_error_hand
 
 from .chat import router as chat_router
 from .db import init_chat_db
+from .models_admin import router as models_admin_router
 from .skills import router as skills_router
 
 app = FastAPI(title="QuantAstral Agent Service", version="3.0")
 app.add_exception_handler(ApiError, api_error_handler)
 app.add_exception_handler(Exception, unhandled_error_handler)
 app.include_router(chat_router)
+app.include_router(models_admin_router)
 app.include_router(skills_router)
 
 

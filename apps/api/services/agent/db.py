@@ -88,14 +88,35 @@ CREATE TABLE IF NOT EXISTS skill_runs (
   finished_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_msg_conv ON messages(conversation_id, created_at);
+CREATE TABLE IF NOT EXISTS llm_models (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  provider TEXT NOT NULL DEFAULT 'openai-compat',
+  base_url TEXT NOT NULL DEFAULT '',
+  api_key TEXT NOT NULL DEFAULT '',
+  reasoning_efforts TEXT NOT NULL DEFAULT '["low","medium","high"]',
+  cost_per_call INTEGER NOT NULL DEFAULT 5,
+  access_level TEXT NOT NULL DEFAULT 'public',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  is_default INTEGER NOT NULL DEFAULT 0,
+  description TEXT NOT NULL DEFAULT '',
+  sort_order INTEGER NOT NULL DEFAULT 100,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 """
 
 # skill catalog + sandbox scripts (migrated from v2 app/models/seed.py)
 SKILL_SCRIPTS: dict[str, str] = {
     "market_risk_radar": '''
 import json, math, statistics
+def _norm_syms(inputs, default):
+    raw = inputs.get("symbols") or inputs.get("symbol") or default
+    if isinstance(raw, str):
+        raw = [s.strip() for s in raw.replace("，", ",").split(",") if s.strip()]
+    return list(raw) if isinstance(raw, (list, tuple)) and raw else list(default)
 def run(inputs, market_data):
-    symbols = inputs.get("symbols", ["600519.SH", "000858.SZ", "600036.SH"])
+    symbols = _norm_syms(inputs, ["600519.SH", "000858.SZ", "600036.SH"])
     rows = []
     for sym in symbols:
         bars = market_data.daily(sym, 120)
@@ -115,8 +136,13 @@ def run(inputs, market_data):
 ''',
     "ma_cross_scan": '''
 import json
+def _norm_syms(inputs, default):
+    raw = inputs.get("symbols") or inputs.get("symbol") or default
+    if isinstance(raw, str):
+        raw = [s.strip() for s in raw.replace("，", ",").split(",") if s.strip()]
+    return list(raw) if isinstance(raw, (list, tuple)) and raw else list(default)
 def run(inputs, market_data):
-    symbols = inputs.get("symbols", ["600000.SH", "600519.SH", "000001.SZ", "510300.SH"])
+    symbols = _norm_syms(inputs, ["600000.SH", "600519.SH", "000001.SZ", "510300.SH"])
     fast = int(inputs.get("fast", 5)); slow = int(inputs.get("slow", 20))
     out = []
     for sym in symbols:
@@ -135,7 +161,10 @@ def run(inputs, market_data):
     "rolling_beta": '''
 import math, statistics
 def run(inputs, market_data):
-    sym = inputs.get("symbol", "600519.SH"); window = int(inputs.get("window", 60))
+    raw = inputs.get("symbol") or inputs.get("symbols") or "600519.SH"
+    sym = raw[0] if isinstance(raw, list) and raw else str(raw).split(",")[0].strip()
+    raw_w = inputs.get("window", 60)
+    window = int(raw_w) if str(raw_w).isdigit() else 60
     bars = market_data.daily(sym, window + 30)
     bench = market_data.daily("SH000001", window + 30)
     if len(bars) < 10 or len(bench) < 10:
@@ -151,7 +180,11 @@ def run(inputs, market_data):
     "pair_correlation": '''
 import math, statistics
 def run(inputs, market_data):
-    a = inputs.get("a", "600519.SH"); b = inputs.get("b", "000858.SZ"); window = int(inputs.get("window", 90))
+    syms = inputs.get("symbols") if isinstance(inputs.get("symbols"), list) else []
+    a = inputs.get("a") or (syms[0] if len(syms) > 0 else "600519.SH")
+    b = inputs.get("b") or (syms[1] if len(syms) > 1 else "000858.SZ")
+    raw_w = inputs.get("window", 90)
+    window = int(raw_w) if str(raw_w).isdigit() else 90
     ba = market_data.daily(a, window + 10); bb = market_data.daily(b, window + 10)
     if len(ba) < 10 or len(bb) < 10:
         return {"pair": [a, b], "note": "行情数据缺失"}
@@ -169,8 +202,13 @@ def run(inputs, market_data):
 ''',
     "crowding_monitor": '''
 import statistics
+def _norm_syms(inputs, default):
+    raw = inputs.get("symbols") or inputs.get("symbol") or default
+    if isinstance(raw, str):
+        raw = [s.strip() for s in raw.replace("，", ",").split(",") if s.strip()]
+    return list(raw) if isinstance(raw, (list, tuple)) and raw else list(default)
 def run(inputs, market_data):
-    symbols = inputs.get("symbols", ["600036.SH", "601318.SH", "000001.SZ", "600000.SH"])
+    symbols = _norm_syms(inputs, ["600036.SH", "601318.SH", "000001.SZ", "600000.SH"])
     rows = []
     for sym in symbols:
         bars = market_data.daily(sym, 60)
@@ -204,14 +242,60 @@ SKILLS = [
 
 def init_chat_db() -> None:
     import json
-    from datetime import datetime, timezone
+    from qalib import config
     db.init(SCHEMA)
+    ts = now()
     with db.tx() as conn:
         for sid, name, desc, cat, inputs in SKILLS:
-            if not conn.execute("SELECT 1 FROM skills WHERE id=?", (sid,)).fetchone():
+            conn.execute(
+                "INSERT INTO skills(id, name, description, category, script, inputs) VALUES(?,?,?,?,?,?) "
+                "ON CONFLICT(id) DO UPDATE SET name=excluded.name, description=excluded.description, "
+                "category=excluded.category, script=excluded.script, inputs=excluded.inputs",
+                (sid, name, desc, cat, SKILL_SCRIPTS[sid], json.dumps(inputs, ensure_ascii=False)),
+            )
+        cnt = conn.execute("SELECT COUNT(*) FROM llm_models").fetchone()[0]
+        if cnt == 0:
+            default_id = config.LLM_MODEL or "agnes-3.0-flash"
+            conn.execute(
+                "INSERT INTO llm_models(id, name, provider, base_url, api_key, reasoning_efforts, cost_per_call, access_level, enabled, is_default, description, sort_order, created_at, updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    default_id,
+                    default_id,
+                    "openai-compat",
+                    "",
+                    "",
+                    json.dumps(["low", "medium", "high"]),
+                    int(config.COST_LLM_CALL),
+                    "public",
+                    1,
+                    1,
+                    "默认全员可用推理模型，支持标准策略生成与多轮工具调用",
+                    10,
+                    ts,
+                    ts,
+                ),
+            )
+            if default_id != "agnes-3.0-pro":
                 conn.execute(
-                    "INSERT INTO skills(id, name, description, category, script, inputs) VALUES(?,?,?,?,?,?)",
-                    (sid, name, desc, cat, SKILL_SCRIPTS[sid], json.dumps(inputs, ensure_ascii=False)),
+                    "INSERT INTO llm_models(id, name, provider, base_url, api_key, reasoning_efforts, cost_per_call, access_level, enabled, is_default, description, sort_order, created_at, updated_at) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        "agnes-3.0-pro",
+                        "agnes-3.0-pro",
+                        "openai-compat",
+                        "",
+                        "",
+                        json.dumps(["low", "medium", "high"]),
+                        15,
+                        "restricted",
+                        1,
+                        0,
+                        "高阶量化研究与复杂代码推演模型（需管理员单独授权）",
+                        20,
+                        ts,
+                        ts,
+                    ),
                 )
 
 

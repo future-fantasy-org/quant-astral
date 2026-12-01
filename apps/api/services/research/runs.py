@@ -274,3 +274,37 @@ def int_notify(body: NotifyIn, request: Request):
     require_internal(request)
     svc.notify(body.user_id, body.title, body.content, body.type)
     return ok(None)
+
+
+class WalletEnsureIn(BaseModel):
+    user_id: str
+    initial_power: Optional[float] = None
+
+
+class WalletBatchIn(BaseModel):
+    user_ids: list[str]
+
+
+class WalletAdjustIn(BaseModel):
+    user_id: str
+    delta: float
+    reason: str = ""
+    operator: str = ""
+
+
+@router.post("/int/wallets/ensure")
+def int_wallets_ensure(body: WalletEnsureIn, request: Request):
+    require_internal(request)
+    return ok(svc.ensure_wallet(body.user_id, body.initial_power))
+
+
+@router.post("/int/wallets/batch")
+def int_wallets_batch(body: WalletBatchIn, request: Request):
+    require_internal(request)
+    return ok(svc.wallets_batch(body.user_ids))
+
+
+@router.post("/int/wallets/adjust")
+def int_wallets_adjust(body: WalletAdjustIn, request: Request):
+    require_internal(request)
+    return ok(svc.wallet_adjust(body.user_id, body.delta, body.reason, body.operator))

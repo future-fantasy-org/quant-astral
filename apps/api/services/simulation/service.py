@@ -192,6 +192,11 @@ def patch_account(user: dict, aid: str, name: Optional[str], version_id: Optiona
         if row["status"] != "stopped":
             raise ApiError(CODE_STATE_CONFLICT, "切换版本需先停止账户")
         ver = _research_version(row["strategy_id"], version_id)
+        # P0: 版本代码在进入执行器前必须过校验（该代码会被 _SimEngine exec）
+        from .validator import validate_strategy_code
+        val = validate_strategy_code(ver["code"] or "", row["market"], ver.get("reference_market") or row["market"])
+        if not val["ok"]:
+            raise ApiError(CODE_STATE_CONFLICT, "目标版本代码未通过校验，不能切换", data={"errors": val["errors"]})
         st = _load_state(aid)
         st["version_code"] = ver["code"]
         params = ver.get("parameters") or {}
@@ -302,10 +307,17 @@ class _SimEngine:
         merged = dict(ns.get("STRATEGY_PARAMS", {}))
         merged.update(dict(params or {}))
         self.engine.strategy_params = merged
-        if not st.get("bar_index") and not st.get("trades"):
-            init = ns.get("initialize")
-            if init:
-                init(Ctx(self.engine))
+        init = ns.get("initialize")
+        if init:
+            resuming = bool(st.get("bar_index") or st.get("trades"))
+            if resuming:
+                log_n = len(self.engine.logs)
+                ord_n = len(self.engine.pending_orders)
+                init(self.engine.ctx)
+                del self.engine.logs[log_n:]
+                del self.engine.pending_orders[ord_n:]
+            else:
+                init(self.engine.ctx)
 
     def _warmup_bars(self, symbol: str, base_close: float) -> list[dict]:
         """Deterministic walk backwards from the latest real close (warmup context)."""
@@ -359,7 +371,7 @@ class _SimEngine:
         from .engine_backtest import _BarData
         handle_bar = self.ns.get("handle_bar")
         if handle_bar:
-            handle_bar(Ctx(self.engine), _BarData(self.engine))
+            handle_bar(self.engine.ctx, _BarData(self.engine))
         equity = self.engine._market_value()
         self.engine.equity_curve.append({"ts": ts, "equity": round(equity, 2)})
         snap_day = self.st.setdefault("daily_snap", {})

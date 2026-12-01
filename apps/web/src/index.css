@@ -1,64 +1,583 @@
-@import 'tailwindcss';
-@import './styles/tokens.css';
+@import "tailwindcss";
 
-/*
- * Tailwind v4 @theme：把 tokens.css 的语义变量映射为工具类。
- * 用法示例：bg-paper、text-ink、text-muted、border-line、bg-soft、bg-canvas、
- *           text-accent、bg-accent、bg-tint、text-positive、text-negative、
- *           rounded-panel(15px)、rounded-card(12px)、shadow-panel。
- * 暗色主题切换 = html[data-theme=dark]，变量值在 tokens.css 中成对定义。
- */
+/* ==========================================================================
+   QuantAstral / Celestial — TailwindCSS v4 + shadcn/ui Semantic Tokens
+   Atelier Alabaster (Light) & Obsidian Observatory (Dark)
+   ========================================================================== */
+
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  /* Core shadcn/ui surfaces */
+  --background: #F6F5F0;
+  --foreground: #14161D;
+  --sidebar: #EEECE5;
+  --sidebar-hover: rgba(20, 24, 36, 0.055);
+  --card: #FFFFFF;
+  --card-foreground: #14161D;
+  --card-subtle: #FAF9F6;
+  --popover: #FFFFFF;
+  --popover-foreground: #14161D;
+  --primary: #3148A2;
+  --primary-hover: #253887;
+  --primary-foreground: #FFFFFF;
+  --primary-soft: rgba(49, 72, 162, 0.09);
+  --secondary: #F1EFE9;
+  --secondary-foreground: #14161D;
+  --muted: #F1EFE9;
+  --muted-foreground: #6C7284;
+  --accent: rgba(49, 72, 162, 0.09);
+  --accent-foreground: #2A3F91;
+  --destructive: #C63F30;
+  --destructive-foreground: #FFFFFF;
+  --border: rgba(22, 24, 34, 0.09);
+  --border-strong: rgba(22, 24, 34, 0.17);
+  --input: rgba(22, 24, 34, 0.12);
+  --ring: #3148A2;
+
+  /* Financial & Editorial Semantics */
+  --pos: #0D7A51;
+  --pos-soft: rgba(13, 122, 81, 0.095);
+  --neg: #C63F30;
+  --neg-soft: rgba(198, 63, 48, 0.095);
+  --warn: #B0670E;
+  --warn-soft: rgba(176, 103, 14, 0.105);
+  --brass: #A67632;
+  --brass-soft: rgba(166, 118, 50, 0.11);
+
+  /* Code Editor */
+  --code-bg: #F8F7F4;
+  --code-gutter: #F1EFE9;
+  --syn-kw: #3148A2;
+  --syn-fn: #7A3E9D;
+  --syn-str: #0D7A51;
+  --syn-num: #B0670E;
+  --syn-cm: #8A90A0;
+
+  /* Charts */
+  --chart-primary: #0D7A51;
+  --chart-secondary: #3148A2;
+  --chart-benchmark: #9298A8;
+  --chart-grid: rgba(22, 24, 34, 0.07);
+  --chart-axis: #7A8194;
+
+  --radius: 0.625rem;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --background: #0D0F14;
+  --foreground: #ECEEF4;
+  --sidebar: #11141B;
+  --sidebar-hover: rgba(255, 255, 255, 0.055);
+  --card: #151922;
+  --card-foreground: #ECEEF4;
+  --card-subtle: #191E29;
+  --popover: #1A1F2B;
+  --popover-foreground: #ECEEF4;
+  --primary: #6E85F7;
+  --primary-hover: #8397FF;
+  --primary-foreground: #0D0F14;
+  --primary-soft: rgba(110, 133, 247, 0.14);
+  --secondary: #1E2432;
+  --secondary-foreground: #ECEEF4;
+  --muted: #1E2432;
+  --muted-foreground: #8E96AA;
+  --accent: rgba(110, 133, 247, 0.15);
+  --accent-foreground: #94A6FF;
+  --destructive: #EF6B5B;
+  --destructive-foreground: #FFFFFF;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --input: rgba(255, 255, 255, 0.12);
+  --ring: #6E85F7;
+
+  --pos: #2CC28A;
+  --pos-soft: rgba(44, 194, 138, 0.14);
+  --neg: #EF6B5B;
+  --neg-soft: rgba(239, 107, 91, 0.14);
+  --warn: #E8A64B;
+  --warn-soft: rgba(232, 166, 75, 0.14);
+  --brass: #E0A654;
+  --brass-soft: rgba(224, 166, 84, 0.14);
+
+  --code-bg: #0F1219;
+  --code-gutter: #141822;
+  --syn-kw: #8DA2FF;
+  --syn-fn: #D19BFF;
+  --syn-str: #5FD1A4;
+  --syn-num: #E8B165;
+  --syn-cm: #616B82;
+
+  --chart-primary: #E0A654;
+  --chart-secondary: #6E85F7;
+  --chart-benchmark: #687187;
+  --chart-grid: rgba(255, 255, 255, 0.065);
+  --chart-axis: #767E94;
+}
+
+/* 3. Claude 暖陶 · Anthropic Warm Terracotta */
+:root[data-theme="claude"] {
+  color-scheme: light;
+  --background: #FAF9F5;
+  --foreground: #3D3929;
+  --sidebar: #F5F4EE;
+  --sidebar-hover: rgba(61, 57, 41, 0.055);
+  --card: #FFFFFF;
+  --card-foreground: #3D3929;
+  --card-subtle: #F7F6F0;
+  --popover: #FFFFFF;
+  --popover-foreground: #3D3929;
+  --primary: #C96442;
+  --primary-hover: #B35434;
+  --primary-foreground: #FFFFFF;
+  --primary-soft: rgba(201, 100, 66, 0.11);
+  --secondary: #EFECE3;
+  --secondary-foreground: #3D3929;
+  --muted: #EFECE3;
+  --muted-foreground: #6E6D68;
+  --accent: rgba(201, 100, 66, 0.11);
+  --accent-foreground: #A84C2D;
+  --destructive: #C63F30;
+  --destructive-foreground: #FFFFFF;
+  --border: #E3E0D4;
+  --border-strong: #CDCABF;
+  --input: #DAD9D4;
+  --ring: #C96442;
+  --pos: #0D7A51;
+  --pos-soft: rgba(13, 122, 81, 0.095);
+  --neg: #C63F30;
+  --neg-soft: rgba(198, 63, 48, 0.095);
+  --warn: #B0670E;
+  --warn-soft: rgba(176, 103, 14, 0.11);
+  --brass: #B0670E;
+  --brass-soft: rgba(176, 103, 14, 0.11);
+  --code-bg: #F5F4EE;
+  --code-gutter: #ECE9DF;
+  --chart-primary: #C96442;
+  --chart-secondary: #3D3929;
+  --chart-benchmark: #9B988C;
+  --chart-grid: rgba(61, 57, 41, 0.075);
+  --chart-axis: #7E7C74;
+}
+
+/* 4. Apple 极简 · HIG Silver & System Blue */
+:root[data-theme="apple"] {
+  color-scheme: light;
+  --background: #FFFFFF;
+  --foreground: #1D1D1F;
+  --sidebar: #F2F2F7;
+  --sidebar-hover: rgba(0, 0, 0, 0.045);
+  --card: #FFFFFF;
+  --card-foreground: #1D1D1F;
+  --card-subtle: #F7F7FA;
+  --popover: #FFFFFF;
+  --popover-foreground: #1D1D1F;
+  --primary: #007AFF;
+  --primary-hover: #0062CC;
+  --primary-foreground: #FFFFFF;
+  --primary-soft: rgba(0, 122, 255, 0.1);
+  --secondary: #F2F2F7;
+  --secondary-foreground: #1D1D1F;
+  --muted: #F2F2F7;
+  --muted-foreground: #6E6E73;
+  --accent: rgba(0, 122, 255, 0.1);
+  --accent-foreground: #0062CC;
+  --destructive: #FF3B30;
+  --destructive-foreground: #FFFFFF;
+  --border: #E5E5EA;
+  --border-strong: #D1D1D6;
+  --input: #D1D1D6;
+  --ring: #007AFF;
+  --pos: #248A3D;
+  --pos-soft: rgba(52, 199, 89, 0.12);
+  --neg: #D70015;
+  --neg-soft: rgba(255, 59, 48, 0.11);
+  --warn: #B25000;
+  --warn-soft: rgba(255, 149, 0, 0.12);
+  --brass: #AC7400;
+  --brass-soft: rgba(255, 159, 10, 0.12);
+  --code-bg: #F7F7FA;
+  --code-gutter: #F2F2F7;
+  --chart-primary: #007AFF;
+  --chart-secondary: #5856D6;
+  --chart-benchmark: #8E8E93;
+  --chart-grid: rgba(0, 0, 0, 0.06);
+  --chart-axis: #8E8E93;
+}
+
+/* 5. Vercel 黑白 · Geist Monochrome */
+:root[data-theme="vercel"] {
+  color-scheme: light;
+  --background: #FFFFFF;
+  --foreground: #0A0A0A;
+  --sidebar: #FAFAFA;
+  --sidebar-hover: rgba(0, 0, 0, 0.045);
+  --card: #FFFFFF;
+  --card-foreground: #0A0A0A;
+  --card-subtle: #FAFAFA;
+  --popover: #FFFFFF;
+  --popover-foreground: #0A0A0A;
+  --primary: #121212;
+  --primary-hover: #2E2E2E;
+  --primary-foreground: #FAFAFA;
+  --primary-soft: rgba(18, 18, 18, 0.07);
+  --secondary: #F5F5F5;
+  --secondary-foreground: #171717;
+  --muted: #F5F5F5;
+  --muted-foreground: #737373;
+  --accent: #F0F0F0;
+  --accent-foreground: #0A0A0A;
+  --destructive: #E5484D;
+  --destructive-foreground: #FFFFFF;
+  --border: #E8E8E8;
+  --border-strong: #D4D4D4;
+  --input: #E0E0E0;
+  --ring: #121212;
+  --pos: #0E8345;
+  --pos-soft: rgba(14, 131, 69, 0.1);
+  --neg: #E5484D;
+  --neg-soft: rgba(229, 72, 77, 0.1);
+  --warn: #A35800;
+  --warn-soft: rgba(245, 166, 35, 0.14);
+  --brass: #8F6314;
+  --brass-soft: rgba(245, 166, 35, 0.13);
+  --code-bg: #FAFAFA;
+  --code-gutter: #F5F5F5;
+  --chart-primary: #121212;
+  --chart-secondary: #0070F3;
+  --chart-benchmark: #999999;
+  --chart-grid: rgba(0, 0, 0, 0.06);
+  --chart-axis: #737373;
+}
+
+/* 6. Volcengine 火山云蓝 · Yuanli Blue */
+:root[data-theme="volcengine"] {
+  color-scheme: light;
+  --background: #FFFFFF;
+  --foreground: #0C0D0E;
+  --sidebar: #F4F6F9;
+  --sidebar-hover: rgba(22, 100, 255, 0.055);
+  --card: #FFFFFF;
+  --card-foreground: #0C0D0E;
+  --card-subtle: #F7F9FB;
+  --popover: #FFFFFF;
+  --popover-foreground: #0C0D0E;
+  --primary: #1664FF;
+  --primary-hover: #0055FF;
+  --primary-foreground: #FFFFFF;
+  --primary-soft: #EBF1FF;
+  --secondary: #F1F4F8;
+  --secondary-foreground: #1D2129;
+  --muted: #F1F4F8;
+  --muted-foreground: #86909C;
+  --accent: #EBF1FF;
+  --accent-foreground: #114AB9;
+  --destructive: #F53F3F;
+  --destructive-foreground: #FFFFFF;
+  --border: #DDE2E9;
+  --border-strong: #C9CDD4;
+  --input: #DDE2E9;
+  --ring: #1664FF;
+  --pos: #00B42A;
+  --pos-soft: rgba(0, 180, 42, 0.1);
+  --neg: #F53F3F;
+  --neg-soft: rgba(245, 63, 63, 0.1);
+  --warn: #D25F00;
+  --warn-soft: rgba(255, 125, 0, 0.12);
+  --brass: #B0670E;
+  --brass-soft: rgba(255, 154, 46, 0.14);
+  --code-bg: #F7F9FB;
+  --code-gutter: #F1F4F8;
+  --chart-primary: #1664FF;
+  --chart-secondary: #0FC6C2;
+  --chart-benchmark: #86909C;
+  --chart-grid: rgba(29, 33, 41, 0.065);
+  --chart-axis: #86909C;
+}
+
+/* 7. Golden Time 鎏金 · Warm Editorial Parchment */
+:root[data-theme="golden"] {
+  color-scheme: light;
+  --background: #FBF9F4;
+  --foreground: #3B342B;
+  --sidebar: #F4EFE4;
+  --sidebar-hover: rgba(59, 52, 43, 0.055);
+  --card: #FFFFFF;
+  --card-foreground: #3B342B;
+  --card-subtle: #F8F4EA;
+  --popover: #FFFFFF;
+  --popover-foreground: #3B342B;
+  --primary: #8C6226;
+  --primary-hover: #734F1C;
+  --primary-foreground: #FBF9F4;
+  --primary-soft: rgba(140, 98, 38, 0.12);
+  --secondary: #EFE9DC;
+  --secondary-foreground: #3B342B;
+  --muted: #EFE9DC;
+  --muted-foreground: #7B7060;
+  --accent: rgba(186, 146, 78, 0.18);
+  --accent-foreground: #5E4014;
+  --destructive: #B83A2D;
+  --destructive-foreground: #FFFFFF;
+  --border: #E2D9C6;
+  --border-strong: #CFC2A8;
+  --input: #DDD2BC;
+  --ring: #8C6226;
+  --pos: #1B7A50;
+  --pos-soft: rgba(27, 122, 80, 0.1);
+  --neg: #B83A2D;
+  --neg-soft: rgba(184, 58, 45, 0.1);
+  --warn: #A8680F;
+  --warn-soft: rgba(168, 104, 15, 0.12);
+  --brass: #8C6226;
+  --brass-soft: rgba(140, 98, 38, 0.13);
+  --code-bg: #F6F1E6;
+  --code-gutter: #EDE5D4;
+  --chart-primary: #8C6226;
+  --chart-secondary: #2B6E68;
+  --chart-benchmark: #9A8F7D;
+  --chart-grid: rgba(59, 52, 43, 0.075);
+  --chart-axis: #7B7060;
+}
+
+/* 8. TikTok 霓夜 · Neon Midnight Dark */
+:root[data-theme="tiktok"] {
+  color-scheme: dark;
+  --background: #0B0B10;
+  --foreground: #F5F5F7;
+  --sidebar: #11121A;
+  --sidebar-hover: rgba(255, 255, 255, 0.06);
+  --card: #161823;
+  --card-foreground: #F5F5F7;
+  --card-subtle: #1C1E2A;
+  --popover: #1C1E2A;
+  --popover-foreground: #F5F5F7;
+  --primary: #FE2C55;
+  --primary-hover: #FF4469;
+  --primary-foreground: #FFFFFF;
+  --primary-soft: rgba(254, 44, 85, 0.16);
+  --secondary: #232636;
+  --secondary-foreground: #F5F5F7;
+  --muted: #232636;
+  --muted-foreground: #AEB2C0;
+  --accent: rgba(254, 44, 85, 0.16);
+  --accent-foreground: #FF7590;
+  --destructive: #FF4D6D;
+  --destructive-foreground: #FFFFFF;
+  --border: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --input: rgba(255, 255, 255, 0.13);
+  --ring: #FE2C55;
+  --pos: #25F4EE;
+  --pos-soft: rgba(37, 244, 238, 0.14);
+  --neg: #FE2C55;
+  --neg-soft: rgba(254, 44, 85, 0.15);
+  --warn: #F7B955;
+  --warn-soft: rgba(247, 185, 85, 0.14);
+  --brass: #F7B955;
+  --brass-soft: rgba(247, 185, 85, 0.15);
+  --code-bg: #101119;
+  --code-gutter: #151722;
+  --syn-kw: #FF6B8B;
+  --syn-fn: #25F4EE;
+  --syn-str: #7FE7C4;
+  --syn-num: #F7B955;
+  --syn-cm: #6E738A;
+  --chart-primary: #25F4EE;
+  --chart-secondary: #FE2C55;
+  --chart-benchmark: #7A8099;
+  --chart-grid: rgba(255, 255, 255, 0.07);
+  --chart-axis: #8F95AA;
+}
+
+/* Font Size Scaling (Tailwind-native 16px medium base so text-xs=12px, text-sm=14px) */
+:root[data-font-size="small"] {
+  font-size: 14.5px;
+}
+:root[data-font-size="medium"] {
+  font-size: 16px;
+}
+:root[data-font-size="large"] {
+  font-size: 17.5px;
+}
+
+/* System Semantic Status Colors (NEVER inverted by 红涨绿跌!) */
+:root,
+:root[data-color-scheme="light"] {
+  --ok: #0D7A51;
+  --ok-soft: rgba(13, 122, 81, 0.1);
+  --err: #C63F30;
+  --err-soft: rgba(198, 63, 48, 0.1);
+}
+:root[data-color-scheme="dark"] {
+  --ok: #2CC28A;
+  --ok-soft: rgba(44, 194, 138, 0.14);
+  --err: #EF6B5B;
+  --err-soft: rgba(239, 107, 91, 0.14);
+}
+
+/* Global Up/Down Financial Color Scheme (红涨绿跌 vs 绿涨红跌 — affects ONLY financial PnL & K-lines) */
+:root[data-color-scheme="light"][data-updown="red"],
+:root:not([data-color-scheme])[data-updown="red"] {
+  --pos: #C63F30;
+  --pos-soft: rgba(198, 63, 48, 0.095);
+  --neg: #0D7A51;
+  --neg-soft: rgba(13, 122, 81, 0.095);
+}
+:root[data-color-scheme="dark"][data-updown="red"] {
+  --pos: #EF6B5B;
+  --pos-soft: rgba(239, 107, 91, 0.14);
+  --neg: #2CC28A;
+  --neg-soft: rgba(44, 194, 138, 0.14);
+}
+
 @theme inline {
-  --color-ink: var(--ink);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-sidebar: var(--sidebar);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-card-subtle: var(--card-subtle);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
-  --color-line: var(--line);
-  --color-paper: var(--paper);
-  --color-soft: var(--soft);
-  --color-canvas: var(--canvas);
+  --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent);
-  --color-accent-strong: var(--accent-strong);
-  --color-tint: var(--tint);
-  --color-positive: var(--positive);
-  --color-negative: var(--negative);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-pos: var(--pos);
+  --color-pos-soft: var(--pos-soft);
+  --color-neg: var(--neg);
+  --color-neg-soft: var(--neg-soft);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-err: var(--err);
+  --color-err-soft: var(--err-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-brass: var(--brass);
+  --color-brass-soft: var(--brass-soft);
 
-  --radius-panel: 15px;
-  --radius-card: 12px;
+  --font-sans: "Inter", "SF Pro Text", "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", -apple-system, sans-serif;
+  --font-display: "Instrument Serif", "Newsreader", "Songti SC", "STSong", "Noto Serif SC", Georgia, serif;
+  --font-mono: "JetBrains Mono", "SF Mono", "Menlo", "Fira Code", ui-monospace, Consolas, monospace;
 
-  --shadow-panel: var(--shadow-panel);
-  --shadow-dialog: var(--shadow-dialog);
-
-  --font-sans: Inter, 'PingFang SC', 'Microsoft YaHei', -apple-system, system-ui, sans-serif;
-  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
 }
 
-/* ---------- desk 布局（prototype .desk，断点 1100/630 由媒体查询接管） ---------- */
-.desk {
-  display: grid;
-  height: 100%;
-  min-height: 0;
-  grid-template-columns: minmax(318px, var(--chat-w, 37fr)) 9px minmax(0, var(--report-w, 63fr));
-}
-.desk.solo { grid-template-columns: minmax(0, 1fr); }
-/* solo 模式：对话与输入器整体居中限宽 760px */
-.desk.solo .chat-feed,
-.desk.solo .compose-wrap {
-  padding-inline: max(15px, calc((100% - 760px) / 2));
-}
-@media (max-width: 1100px) {
-  .desk {
-    grid-template-columns: minmax(275px, var(--chat-w, 42fr)) 8px minmax(0, var(--report-w, 58fr));
+@layer base {
+  * {
+    border-color: var(--border);
+    -webkit-tap-highlight-color: transparent;
+  }
+  html, body, #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: var(--font-sans);
+    line-height: 1.55;
+    text-rendering: optimizeLegibility;
+    background-color: var(--background);
+    color: var(--foreground);
   }
 }
-@media (max-width: 630px) {
-  .desk,
-  .desk.solo {
-    display: flex;
-    flex-direction: column;
-    overflow: auto;
-    gap: 8px;
+
+.h-app {
+  height: 100vh;
+  height: 100dvh;
+}
+.min-h-app {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@media (hover: none) and (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]),
+  textarea,
+  select {
+    font-size: max(16px, 1em);
   }
-  .desk .divider { display: none; }
-  .desk .chat-panel { flex: 0 0 auto; min-height: calc(100dvh - 56px); }
-  .desk .chat-feed { max-height: 66dvh; }
-  .desk .report { flex: 0 0 auto; }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1, "cv05" 1;
+}
+
+/* Syntax Highlighting */
+.syn-kw { color: var(--syn-kw); font-weight: 560; }
+.syn-fn { color: var(--syn-fn); }
+.syn-str { color: var(--syn-str); }
+.syn-num { color: var(--syn-num); }
+.syn-cm { color: var(--syn-cm); font-style: italic; }
+
+/* Subtle Custom Scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 99px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--border-strong);
+}
+
+.scrollbar-none {
+  scrollbar-width: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+/* Clean number inputs without ugly OS spinners */
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type="number"] {
+  -moz-appearance: textfield;
+}
+
+/* Quiet Floating Composer */
+.celestial-composer {
+  background: var(--card);
+  border: 1px solid var(--input);
+  border-radius: 18px;
+  box-shadow: 0 2px 6px rgba(15, 20, 32, 0.035), 0 12px 32px -14px rgba(15, 20, 32, 0.11);
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+.celestial-composer:hover {
+  border-color: var(--border-strong);
+}
+.celestial-composer:focus-within {
+  border-color: color-mix(in srgb, var(--primary) 42%, transparent);
+  box-shadow: 0 0 0 3px var(--primary-soft), 0 10px 28px -12px rgba(49, 72, 162, 0.15);
 }

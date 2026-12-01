@@ -63,8 +63,10 @@ def strategy_tunings(sid: str, user: dict = UserDep):
                   (sid, user["id"]))
     items = []
     for t in rows:
-        finished = db.val("SELECT COUNT(*) FROM runs WHERE tuning_id=? AND status IN ('succeeded','failed','cancelled')",
-                          (t["id"],)) or 0
+        finished = db.val(
+            "SELECT COUNT(*) FROM runs WHERE (tuning_id=? OR id=?) AND status IN ('succeeded','failed','cancelled')",
+            (t["id"], t["baseline_run_id"] or ""),
+        ) or 0
         items.append({
             "id": t["id"], "strategy_id": t["strategy_id"], "objective": t["objective"], "status": t["status"],
             "baseline_run_id": t["baseline_run_id"], "best_run_id": t["best_run_id"],

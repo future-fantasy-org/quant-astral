@@ -1,0 +1,20 @@
+app_dir: /opt/quant-astral
+swap_size_mb: 4096
+
+postgres_user: "{{ lookup('env', 'POSTGRES_USER') | default('quantastral', true) }}"
+postgres_password: "{{ lookup('env', 'POSTGRES_PASSWORD') }}"
+postgres_dbs:
+  - qa_iam
+  - qa_research
+  - qa_agent
+  - qa_simulation
+  - qa_market
+
+qa_jwt_secret: "{{ lookup('env', 'QA_JWT_SECRET') }}"
+qa_internal_token: "{{ lookup('env', 'QA_INTERNAL_TOKEN') }}"
+qa_admin_init_password: "{{ lookup('env', 'QA_ADMIN_INIT_PASSWORD') }}"
+qa_demo_init_password: "{{ lookup('env', 'QA_DEMO_INIT_PASSWORD') }}"
+
+llm_base_url: "{{ lookup('env', 'LLM_BASE_URL') | default('https://apihub.agnes-ai.com/v1', true) }}"
+llm_api_key: "{{ lookup('env', 'LLM_API_KEY') | default('', true) }}"
+llm_model: "{{ lookup('env', 'LLM_MODEL') | default('agnes-3.0-flash', true) }}"

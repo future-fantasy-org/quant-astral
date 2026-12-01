@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from qalib.envelope import ApiError, CODE_NOT_FOUND
+from qalib.envelope import ApiError, CODE_NOT_FOUND, CODE_VALIDATION
 
 from .db import db, j, new_id, now, uj
 
@@ -61,6 +61,13 @@ def save_version(user_id: str, asset_type: str, asset_id: str, name: str, run_id
     row = db.one(f"SELECT * FROM {table} WHERE id=? AND user_id=?", (asset_id, user_id))
     if not row:
         raise ApiError(CODE_NOT_FOUND, "资产不存在")
+    if asset_type == "strategy":
+        code = row["code"] or ""
+        if code.strip():
+            from .validator import validate_strategy_code
+            val = validate_strategy_code(code, row["market"], row["reference_market"])
+            if not val["ok"]:
+                raise ApiError(CODE_VALIDATION, "策略代码校验未通过，不能保存版本", data={"errors": val["errors"]})
     num = db.val("SELECT COALESCE(MAX(version_number),0)+1 FROM asset_versions WHERE asset_type=? AND asset_id=?",
                  (asset_type, asset_id)) or 1
     vid = new_id("v")

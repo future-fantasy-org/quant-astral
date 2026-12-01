@@ -1,0 +1,130 @@
+---
+- name: Prepare local staging build directory
+  ansible.builtin.file:
+    path: "{{ playbook_dir }}/../.build"
+    state: directory
+    mode: "0755"
+  become: false
+  delegate_to: localhost
+  run_once: true
+
+- name: Package backend source archive cleanly (without SQLite files, logs, or macOS metadata)
+  ansible.builtin.shell: |
+    COPYFILE_DISABLE=1 tar \
+      --exclude='*.sqlite3' \
+      --exclude='*.sqlite3-wal' \
+      --exclude='*.sqlite3-shm' \
+      --exclude='.env' \
+      --exclude='.logs' \
+      --exclude='.pytest_cache' \
+      --exclude='__pycache__' \
+      --exclude='.skill_workspaces' \
+      --exclude='test_*.py' \
+      --exclude='conftest.py' \
+      --exclude='tests' \
+      -C "{{ playbook_dir }}/../../apps/api" \
+      -czf "{{ playbook_dir }}/../.build/api.tar.gz" .
+  become: false
+  delegate_to: localhost
+  run_once: true
+
+- name: Package frontend production dist archive
+  ansible.builtin.shell: |
+    COPYFILE_DISABLE=1 tar \
+      -C "{{ playbook_dir }}/../../apps/web/dist" \
+      -czf "{{ playbook_dir }}/../.build/web_dist.tar.gz" .
+  become: false
+  delegate_to: localhost
+  run_once: true
+
+- name: Ensure remote application directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - "{{ app_dir }}"
+    - "{{ app_dir }}/api"
+    - "{{ app_dir }}/web_dist"
+    - "{{ app_dir }}/postgres"
+    - "{{ app_dir }}/nginx"
+
+- name: Reset code directories before extracting fresh release archives
+  ansible.builtin.shell: "rm -rf {{ app_dir }}/api/* {{ app_dir }}/web_dist/*"
+
+- name: Extract backend code onto target server
+  ansible.builtin.unarchive:
+    src: "{{ playbook_dir }}/../.build/api.tar.gz"
+    dest: "{{ app_dir }}/api"
+
+- name: Extract frontend dist onto target server
+  ansible.builtin.unarchive:
+    src: "{{ playbook_dir }}/../.build/web_dist.tar.gz"
+    dest: "{{ app_dir }}/web_dist"
+
+- name: Render PostgreSQL multi-database bootstrap SQL
+  ansible.builtin.template:
+    src: init-multi-db.sql.j2
+    dest: "{{ app_dir }}/postgres/init-multi-db.sql"
+    mode: "0644"
+
+- name: Render backend Dockerfile
+  ansible.builtin.template:
+    src: Dockerfile.api.j2
+    dest: "{{ app_dir }}/api/Dockerfile"
+    mode: "0644"
+
+- name: Render backend production supervisor
+  ansible.builtin.template:
+    src: entrypoint_prod.py.j2
+    dest: "{{ app_dir }}/api/entrypoint_prod.py"
+    mode: "0755"
+
+- name: Render production environment file
+  ansible.builtin.template:
+    src: env.prod.j2
+    dest: "{{ app_dir }}/.env.prod"
+    mode: "0600"
+  no_log: true
+
+- name: Render Nginx site configuration
+  ansible.builtin.template:
+    src: nginx.conf.j2
+    dest: "{{ app_dir }}/nginx/quant-astral.conf"
+    mode: "0644"
+
+- name: Render Docker Compose stack file
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ app_dir }}/docker-compose.yml"
+    mode: "0644"
+
+- name: Start PostgreSQL container first
+  ansible.builtin.command: docker compose up -d qa-postgres
+  args:
+    chdir: "{{ app_dir }}"
+
+- name: Wait for PostgreSQL to become ready
+  ansible.builtin.command: "docker exec qa-postgres pg_isready -U {{ postgres_user }} -d postgres"
+  register: pg_ready
+  retries: 20
+  delay: 2
+  until: pg_ready.rc == 0
+
+- name: Ensure isolated microservice databases exist in PostgreSQL
+  ansible.builtin.shell: |
+    docker exec qa-postgres psql -U "{{ postgres_user }}" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='{{ item }}'" | grep -q 1 \
+      || docker exec qa-postgres psql -U "{{ postgres_user }}" -d postgres -c "CREATE DATABASE {{ item }};"
+  loop: "{{ postgres_dbs }}"
+
+- name: Build and start full QuantAstral stack
+  ansible.builtin.command: docker compose up -d --build --remove-orphans
+  args:
+    chdir: "{{ app_dir }}"
+
+- name: Wait for Gateway & Nginx health check to report all 6 backend services ok
+  ansible.builtin.shell: "curl -fsS http://127.0.0.1:80/healthz | grep -q '\"status\":\"ok\"'"
+  register: healthz_res
+  retries: 30
+  delay: 3
+  until: healthz_res.rc == 0

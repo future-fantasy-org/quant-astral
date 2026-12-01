@@ -46,10 +46,14 @@ def _rpc_safe(fn, default=None):
 
 
 def _charge_llm(ctx: RunCtx) -> None:
-    """Charge COST_LLM_CALL per real LLM call via research /int/wallet-charge."""
+    """Charge model cost_per_call per real LLM call via research /int/wallet-charge."""
+    amount = getattr(ctx, "model_cost", config.COST_LLM_CALL)
+    if amount <= 0:
+        return
     try:
         research_rpc.post("/int/wallet-charge", json_body={
-            "user_id": ctx.user_id, "amount": config.COST_LLM_CALL, "reason": "LLM 调用"})
+            "user_id": ctx.user_id, "amount": amount,
+            "reason": f"LLM 调用 ({ctx.model or config.LLM_MODEL})"})
     except RpcError as e:
         if e.code == 41001:
             raise ApiError(41001, f"算力不足，无法调用 LLM：{e.message}")
@@ -93,14 +97,31 @@ class RunCtx:
         self.user_id = row["user_id"]
         self.user = opts.get("user") or {"id": row["user_id"]}
         self.input = row["input"] or ""
+        model_cfg = opts.get("model_cfg") or {}
+        self.model = row["model"] or model_cfg.get("id") or None
+        self.model_base_url = model_cfg.get("base_url") or None
+        self.model_api_key = model_cfg.get("api_key") or None
+        self.model_cost = (
+            int(model_cfg["cost_per_call"])
+            if model_cfg.get("cost_per_call") is not None
+            else config.COST_LLM_CALL
+        )
         self.approval_mode = row["approval_mode"] or "ask"
         self.skill_ids = opts.get("skill_ids") or []
-        self.active_strategy_id = opts.get("active_strategy_id")
-        self.active_factor_id = opts.get("active_factor_id")
+        arts = cs.latest_conversation_artifacts(self.conversation_id)
+        self.active_strategy_id = opts.get("active_strategy_id") or arts.get("strategy")
+        self.active_factor_id = opts.get("active_factor_id") or arts.get("factor")
         self.template_id = opts.get("template_id")
         self.translate_ctx = opts.get("translate_ctx")
         self.provider = "offline"
+        self.input_message_id = opts.get("input_message_id")
         self.message_id = opts.get("output_message_id") or cs.output_message_id(self.run_id)
+        exclude = {x for x in (self.input_message_id, self.message_id) if x}
+        hist = cs.list_history_messages(self.conversation_id, exclude_ids=exclude, limit=20)
+        # Fallback guard if input_message_id was not in _RUN_OPTS (e.g. recovered run)
+        if not self.input_message_id and hist and hist[-1].get("role") == "user" and hist[-1].get("content") == self.input:
+            hist = hist[:-1]
+        self.history: list[dict] = hist
 
     # ---- part helpers -------------------------------------------------
     def text(self, text: str) -> None:
@@ -132,12 +153,14 @@ def _approve(ctx: RunCtx, action: str, target: str, payload: dict, summary: str)
     if ctx.approval_mode == "auto":
         return "approved"
     aid = cs.create_approval(ctx.run_id, action, payload, summary)
-    cs.emit(ctx.run_id, "approval_required", {"approval_id": aid, "run_id": ctx.run_id, "action": action, "target": target, "summary": summary})
-    part = cs.add_part(ctx.run_id, ctx.message_id, "approval", f"approval/{action}", "pending", "",
-                       {"approval_id": aid, "run_id": ctx.run_id, "action": action, "target": target, "summary": summary})
+    code_preview = str(payload.get("code") or (payload.get("draft") or {}).get("code") or "")[:3000]
+    meta = {"approval_id": aid, "run_id": ctx.run_id, "action": action, "target": target, "summary": summary}
+    if code_preview:
+        meta["code_preview"] = code_preview
+    cs.emit(ctx.run_id, "approval_required", meta)
+    part = cs.add_part(ctx.run_id, ctx.message_id, "approval", f"approval/{action}", "pending", "", meta)
     st = cs.wait_approval(ctx.run_id, aid)
-    cs.update_part(ctx.run_id, ctx.message_id, part["part_id"], status=st,
-                   data={"approval_id": aid, "action": action, "target": target, "summary": summary, "result": st})
+    cs.update_part(ctx.run_id, ctx.message_id, part["part_id"], status=st, data={**meta, "result": st})
     if st == "expired":
         raise Cancelled()
     return st
@@ -189,7 +212,7 @@ def tool_create_strategy(ctx: RunCtx, args: dict) -> dict:
     if isinstance(patched, dict) and patched.get("ok") is False:
         return {"ok": False, "summary": f"research 写入策略代码失败：{patched.get('summary') or patched}"}
     cs.link_artifact(ctx.conversation_id, "strategy", sid)
-    ctx.card("card/strategy", {"asset_type": "strategy", "id": sid, "name": name,
+    ctx.card("card/strategy", {"asset_type": "strategy", "id": sid, "strategy_id": sid, "name": name,
                                "market": market, "reference_market": reference,
                                "entry": f"/strategies/{sid}", "code_hash": v.get("code_hash")})
     return {"ok": True, "strategy_id": sid, "name": name, "summary": f"策略「{name}」已创建（id={sid}）"}
@@ -197,24 +220,33 @@ def tool_create_strategy(ctx: RunCtx, args: dict) -> dict:
 
 def tool_edit_strategy(ctx: RunCtx, args: dict) -> dict:
     sid = args.get("strategy_id") or ctx.active_strategy_id
+    if not sid:
+        return {"ok": False, "summary": "缺少 strategy_id"}
     current = _rpc_safe(lambda: research_rpc.get(P + f"/strategy/{sid}", user=ctx.user))
     if not isinstance(current, dict) or not current.get("id"):
-        return {"ok": False, "summary": "策略不存在"}
-    code = args.get("code", current.get("code") or "")
+        return {"ok": False, "summary": f"策略不存在（id={sid}）"}
+    code = args.get("code") or (args.get("draft") or {}).get("code") or current.get("code") or ""
     v = tool_validate_code(ctx, {"code": code, "market": current.get("market"),
                                  "reference_market": current.get("reference_market")})
     if not v.get("ok"):
-        return {"ok": False, "errors": v.get("errors"), "summary": "新代码未通过校验，未修改"}
+        return {"ok": False, "errors": v.get("errors"), "summary": f"新代码未通过校验，未修改：{v.get('summary')}"}
     st = _approve(ctx, "strategy_edit", f"strategy:{sid}", {"strategy_id": sid, "code": code},
-                  f"修改策略「{current.get('name')}」代码（修订 {current.get('revision')} → {(current.get('revision') or 1) + 1}）")
+                  f"修改策略「{current.get('name')}」代码（修订 Rev.{current.get('revision')} → Rev.{(current.get('revision') or 1) + 1}），已通过沙箱校验")
     if st != "approved":
         return {"ok": False, "summary": "用户未批准修改"}
+    fresh = _rpc_safe(lambda: research_rpc.get(P + f"/strategy/{sid}", user=ctx.user))
+    rev = fresh.get("revision") if isinstance(fresh, dict) and fresh.get("revision") is not None else current.get("revision")
     r = _rpc_safe(lambda: research_rpc.call(
         "PATCH", P + f"/strategy/{sid}", user=ctx.user,
-        json_body={"code": code, "revision": current.get("revision")}))
-    if isinstance(r, dict) and r.get("id"):
+        json_body={"code": code, "revision": rev}))
+    if isinstance(r, dict) and (r.get("revision") is not None or r.get("id")):
+        cs.link_artifact(ctx.conversation_id, "strategy", sid)
+        ctx.card("card/strategy", {"asset_type": "strategy", "id": sid, "strategy_id": sid,
+                                   "name": current.get("name"), "market": current.get("market"),
+                                   "reference_market": current.get("reference_market"),
+                                   "entry": f"/strategies/{sid}", "code_hash": v.get("code_hash")})
         return {"ok": True, "strategy_id": sid, "revision": r.get("revision"),
-                "summary": f"策略「{current.get('name')}」已更新"}
+                "summary": f"策略「{current.get('name')}」代码已更新（Rev.{r.get('revision')}）"}
     return {"ok": False, "summary": f"research 更新策略失败：{r}"}
 
 
@@ -275,9 +307,40 @@ def tool_create_factor(ctx: RunCtx, args: dict) -> dict:
         "PATCH", P + f"/factor/{fid}", user=ctx.user,
         json_body={"code": code, "code_type": code_type, "revision": 1}))
     cs.link_artifact(ctx.conversation_id, "factor", fid)
-    ctx.card("card/factor", {"asset_type": "factor", "id": fid, "name": name, "market": market,
+    ctx.card("card/factor", {"asset_type": "factor", "id": fid, "factor_id": fid, "name": name, "market": market,
                              "code_type": code_type, "entry": f"/factors/{fid}"})
     return {"ok": True, "factor_id": fid, "summary": f"因子「{name}」已创建（id={fid}）"}
+
+
+def tool_edit_factor(ctx: RunCtx, args: dict) -> dict:
+    fid = args.get("factor_id") or ctx.active_factor_id
+    if not fid:
+        return {"ok": False, "summary": "缺少 factor_id"}
+    current = _rpc_safe(lambda: research_rpc.get(P + f"/factor/{fid}", user=ctx.user))
+    if not isinstance(current, dict) or not current.get("id"):
+        return {"ok": False, "summary": f"因子不存在（id={fid}）"}
+    code = args.get("code") or (args.get("draft") or {}).get("code") or current.get("code") or ""
+    code_type = args.get("code_type") or (args.get("draft") or {}).get("code_type") or current.get("code_type") or "formula"
+    v = tool_validate_code(ctx, {"code": code, "code_type": code_type, "market": current.get("market"), "asset_type": "factor"})
+    if not v.get("ok"):
+        return {"ok": False, "errors": v.get("errors"), "summary": f"因子代码未通过校验，未修改：{v.get('summary')}"}
+    st = _approve(ctx, "factor_edit", f"factor:{fid}", {"factor_id": fid, "code": code, "code_type": code_type},
+                  f"修改因子「{current.get('name')}」定义（修订 Rev.{current.get('revision')} → Rev.{(current.get('revision') or 1) + 1}）")
+    if st != "approved":
+        return {"ok": False, "summary": "用户未批准修改因子"}
+    fresh = _rpc_safe(lambda: research_rpc.get(P + f"/factor/{fid}", user=ctx.user))
+    rev = fresh.get("revision") if isinstance(fresh, dict) and fresh.get("revision") is not None else current.get("revision")
+    r = _rpc_safe(lambda: research_rpc.call(
+        "PATCH", P + f"/factor/{fid}", user=ctx.user,
+        json_body={"code": code, "code_type": code_type, "revision": rev}))
+    if isinstance(r, dict) and (r.get("revision") is not None or r.get("id")):
+        cs.link_artifact(ctx.conversation_id, "factor", fid)
+        ctx.card("card/factor", {"asset_type": "factor", "id": fid, "factor_id": fid,
+                                 "name": current.get("name"), "market": current.get("market"),
+                                 "code_type": code_type, "entry": f"/factors/{fid}"})
+        return {"ok": True, "factor_id": fid, "revision": r.get("revision"),
+                "summary": f"因子「{current.get('name')}」已更新（Rev.{r.get('revision')}）"}
+    return {"ok": False, "summary": f"research 更新因子失败：{r}"}
 
 
 def tool_run_factor_analysis(ctx: RunCtx, args: dict) -> dict:
@@ -349,10 +412,16 @@ def tool_skill_execute(ctx: RunCtx, args: dict) -> dict:
     inputs = args.get("inputs") or {}
     detail = skill_service.execute_skill(ctx.user, skill_id, conversation_id=ctx.conversation_id,
                                          chat_run_id=ctx.run_id, inputs=inputs)
-    ctx.card("card/skill_run", {"skill_id": skill_id, "skill_run": detail.get("skill_run_detail"),
+    srun = detail.get("skill_run_detail") or {}
+    parsed_out = None
+    try:
+        parsed_out = json.loads((srun.get("stdout") or "").strip().splitlines()[-1])
+    except Exception:
+        parsed_out = None
+    ctx.card("card/skill_run", {"skill_id": skill_id, "skill_run": srun,
                                 "summary": detail.get("summary")})
-    return {"ok": detail.get("status") == "succeeded", "skill_run": detail.get("skill_run_detail"),
-            "summary": detail.get("summary")}
+    return {"ok": detail.get("status") == "succeeded", "skill_id": skill_id,
+            "output": parsed_out, "summary": detail.get("summary")}
 
 
 TOOLS: dict[str, Callable[[RunCtx, dict], dict]] = {
@@ -362,6 +431,7 @@ TOOLS: dict[str, Callable[[RunCtx, dict], dict]] = {
     "validate_code": tool_validate_code,
     "run_backtest": tool_run_backtest,
     "create_factor": tool_create_factor,
+    "edit_factor": tool_edit_factor,
     "run_factor_analysis": tool_run_factor_analysis,
     "query_market": tool_query_market,
     "translate_strategy": tool_translate_strategy,
@@ -411,6 +481,7 @@ def _system_prompt() -> str:
 - validate_code: args={{"code", "market", "reference_market"}} 或 {{"code", "code_type", "market"}} — 校验代码
 - run_backtest: args={{"strategy_id"}} — 对策略发起回测并等待结果（副作用，需审批）
 - create_factor: args={{"draft": {{"name", "description", "market", "code_type": "formula|python", "code"}}}} — 创建因子（副作用，需审批）
+- edit_factor: args={{"factor_id", "code", "code_type": "formula|python"}} — 修改已有因子定义（副作用，需审批）
 - run_factor_analysis: args={{"factor_id"}} — 因子分析（副作用，需审批）
 - query_market: args={{"symbol"}} — 查询标的最新的行情快照
 - translate_strategy: args={{"source", "source_platform"}} — 提取外部平台策略意图
@@ -440,15 +511,82 @@ def _system_prompt() -> str:
 def _user_prompt(ctx: RunCtx) -> str:
     extra = []
     if ctx.active_strategy_id:
-        extra.append(f"当前激活策略 id: {ctx.active_strategy_id}")
+        extra.append(f"当前会话关联/激活策略 id: {ctx.active_strategy_id}（若用户要求修改或回测已有策略可直接引用；若要求创建新策略请调用 create_strategy）")
     if ctx.active_factor_id:
-        extra.append(f"当前激活因子 id: {ctx.active_factor_id}")
+        extra.append(f"当前会话关联/激活因子 id: {ctx.active_factor_id}（若用户要求分析已有因子可直接引用；若要求创建新因子请调用 create_factor）")
     if ctx.skill_ids:
         extra.append(f"用户选择的 QuantSkill: {ctx.skill_ids}")
     if ctx.translate_ctx:
         extra.append(f"（转写任务，来源平台 {ctx.translate_ctx.get('source_platform')}）")
     tail = ("\n" + "\n".join(extra)) if extra else ""
     return ctx.input + tail
+
+
+def _slim_tool_args(args: dict) -> dict:
+    """Keep historical tool args compact while preserving strategy/factor code up to 2400 chars."""
+    if not isinstance(args, dict):
+        return {}
+    out: dict = {}
+    for k, v in args.items():
+        if k == "draft" and isinstance(v, dict):
+            d = dict(v)
+            if isinstance(d.get("code"), str) and len(d["code"]) > 2400:
+                d["code"] = d["code"][:2400] + "\n# ...[truncated]"
+            out[k] = d
+        elif isinstance(v, str) and len(v) > 2400:
+            out[k] = v[:2400] + "...[truncated]"
+        else:
+            out[k] = v
+    return out
+
+
+def _build_history_msgs(ctx: RunCtx) -> list[dict]:
+    """Replay prior conversation turns in the exact JSON tool/reply protocol expected by llm_flow."""
+    out: list[dict] = []
+    for m in ctx.history:
+        role = m.get("role")
+        content = (m.get("content") or "").strip()
+        if role == "user":
+            if content:
+                out.append({"role": "user", "content": content})
+        elif role == "assistant":
+            parts = m.get("parts") or []
+            for p in parts:
+                if p.get("kind") == "activity":
+                    d = p.get("data") or {}
+                    tool_name = d.get("tool") or ""
+                    if not tool_name:
+                        continue
+                    slim_args = _slim_tool_args(d.get("args") or {})
+                    out.append({
+                        "role": "assistant",
+                        "content": json.dumps({"action": "tool", "tool": tool_name, "args": slim_args},
+                                              ensure_ascii=False, default=str),
+                    })
+                    out.append({
+                        "role": "user",
+                        "content": json.dumps({
+                            "tool": tool_name,
+                            "result": {
+                                "ok": p.get("status") != "failed",
+                                "summary": d.get("result_summary") or "",
+                            },
+                        }, ensure_ascii=False, default=str),
+                    })
+            if content:
+                out.append({
+                    "role": "assistant",
+                    "content": json.dumps({"action": "reply", "text": content}, ensure_ascii=False),
+                })
+    return out
+
+
+def _history_plain_text(ctx: RunCtx) -> str:
+    """Prior messages ordered user-turns-first (newest first) for offline fallback symbol resolution."""
+    users = [(m.get("content") or "").strip() for m in reversed(ctx.history) if m.get("role") == "user"]
+    assistants = [(m.get("content") or "").strip() for m in reversed(ctx.history) if m.get("role") == "assistant"]
+    chunks = [c for c in (users + assistants) if c]
+    return "\n".join(chunks)[:4000]
 
 
 def _pre_resolve_symbols(ctx: RunCtx) -> Optional[str]:
@@ -472,7 +610,9 @@ _TOOL_ALIASES = {
     "backtest": "run_backtest", "run_backtesting": "run_backtest",
     "create_strategy_and_backtest": "create_strategy",
     "create_strategy_draft": "create_strategy", "strategy": "create_strategy",
+    "update_strategy": "edit_strategy", "modify_strategy": "edit_strategy", "repair_strategy": "edit_strategy", "optimize_strategy": "edit_strategy",
     "create_factor_draft": "create_factor", "factor": "create_factor",
+    "update_factor": "edit_factor", "modify_factor": "edit_factor", "optimize_factor": "edit_factor",
     "run_factor": "run_factor_analysis", "analyze_factor": "run_factor_analysis",
     "market": "query_market", "quote": "query_market", "get_market": "query_market",
     "resolve": "resolve_symbol", "resolve_symbol_tool": "resolve_symbol",
@@ -511,12 +651,19 @@ def llm_flow(ctx: RunCtx) -> str:
     user_msg = _user_prompt(ctx)
     if resolved:
         user_msg += "\n" + resolved
-    msgs = [{"role": "system", "content": _system_prompt()},
-            {"role": "user", "content": user_msg}]
+    msgs = [{"role": "system", "content": _system_prompt()}]
+    msgs.extend(_build_history_msgs(ctx))
+    msgs.append({"role": "user", "content": user_msg})
     unknown_streak = 0
+    nudged = False
     for _round in range(8):
         _chk_cancel(ctx.run_id)
-        raw = client.chat(msgs)
+        chat_kw: dict[str, Any] = {"model": ctx.model}
+        if ctx.model_base_url:
+            chat_kw["base_url"] = ctx.model_base_url
+        if ctx.model_api_key:
+            chat_kw["api_key"] = ctx.model_api_key
+        raw = client.chat(msgs, **chat_kw)
         _charge_llm(ctx)
         ctx.provider = "openai-compat"
         obj = client.parse_json_obj(raw)
@@ -528,10 +675,11 @@ def llm_flow(ctx: RunCtx) -> str:
             # The LLM sometimes asks for verbal confirmation ("请确认是否创建") instead of
             # calling the side-effect tool — nudge it once to execute via tools; the platform
             # approval card is the confirmation channel, not chat text.
-            if _CONFIRM_RE.search(reply_text) and not _flow_called_tool(ctx):
+            if not nudged and _CONFIRM_RE.search(reply_text) and not _flow_called_tool(ctx):
+                nudged = True
                 msgs.append({"role": "assistant", "content": raw})
                 msgs.append({"role": "user", "content": (
-                    "确认。请直接调用相应工具完成用户最初请求（副作用工具会自动弹出审批卡），"
+                    "确认。请结合对话历史直接调用相应工具完成用户请求（副作用工具会自动弹出审批卡），"
                     "不要再次口头询问。输出 JSON 工具调用。")})
                 continue
             ctx.text(reply_text)
@@ -566,6 +714,7 @@ FALLBACK_REPLY = """我是 QuantAstral 量化研究助手（当前为离线演�
 
 def offline_flow(ctx: RunCtx) -> str:
     text = ctx.input or ""
+    hist_text = _history_plain_text(ctx)
     did = False
 
     for sid in ctx.skill_ids or []:
@@ -589,8 +738,20 @@ def offline_flow(ctx: RunCtx) -> str:
         ctx.text("无法从源码中提取足够的策略意图（标的/信号均未识别），请补充说明。")
         return "succeeded"
 
+    if ctx.active_strategy_id and any(k in text for k in ("修复", "优化", "edit_strategy", "转化为完整可运行的交易策略")):
+        draft = offline.build_strategy_draft(text, context_text=hist_text)
+        result = call_tool(ctx, "edit_strategy", {"strategy_id": ctx.active_strategy_id, "code": draft["code"]})
+        ctx.text(f"已针对策略（id={ctx.active_strategy_id}）生成符合规范的更新代码并提交修改审批。{result.get('summary')}")
+        return "succeeded"
+
+    if ctx.active_factor_id and any(k in text for k in ("优化因子", "edit_factor")):
+        draft = offline.build_factor_draft(text, context_text=hist_text)
+        result = call_tool(ctx, "edit_factor", {"factor_id": ctx.active_factor_id, "code": draft["code"], "code_type": draft["code_type"]})
+        ctx.text(f"已针对因子（id={ctx.active_factor_id}）生成优化定义并提交修改审批。{result.get('summary')}")
+        return "succeeded"
+
     if "因子" in text:
-        draft = offline.build_factor_draft(text)
+        draft = offline.build_factor_draft(text, context_text=hist_text)
         result = call_tool(ctx, "create_factor", {"draft": draft})
         reply = f"已为你生成因子「{draft['name']}」并走审批流。{result.get('summary')}"
         if "分析" in text or "ic" in text.lower():
@@ -603,7 +764,7 @@ def offline_flow(ctx: RunCtx) -> str:
     strategy_kw = any(k in text for k in ("策略", "均线", "量化", "金叉", "死叉", "轮动", "突破"))
     backtest_kw = any(k in text for k in ("回测", "跑一次", "测一下"))
     if strategy_kw:
-        draft = offline.build_strategy_draft(text)
+        draft = offline.build_strategy_draft(text, context_text=hist_text)
         note = draft.pop("_note", None)
         result = call_tool(ctx, "create_strategy", {"draft": draft})
         reply = (f"已为你生成策略「{draft['name']}」（{draft['market']}，标的 {draft['symbols']}），"
@@ -617,7 +778,7 @@ def offline_flow(ctx: RunCtx) -> str:
         return "succeeded"
 
     if any(k in text for k in ("行情", "价格", "涨跌", "快照", "查一下", "查询")):
-        result = call_tool(ctx, "query_market", {"symbol": offline.detect_symbol(text)})
+        result = call_tool(ctx, "query_market", {"symbol": offline.detect_symbol(text, context_text=hist_text)})
         ctx.text(result.get("summary") or "查询完成")
         return "succeeded"
 
@@ -646,7 +807,8 @@ def execute_run(run_id: str) -> None:
     ctx = RunCtx(row, opts)
     status, error = "succeeded", None
     try:
-        if client.llm_available():
+        has_llm = bool(ctx.model_api_key and os.getenv("QA_LLM_DISABLE", "") != "1") or client.llm_available()
+        if has_llm:
             try:
                 status = llm_flow(ctx)
             except ApiError as e:

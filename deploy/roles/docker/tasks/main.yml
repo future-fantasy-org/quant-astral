@@ -1,0 +1,43 @@
+---
+- name: Add Tencent Cloud Docker CE repository
+  ansible.builtin.get_url:
+    url: https://mirrors.cloud.tencent.com/docker-ce/linux/centos/docker-ce.repo
+    dest: /etc/yum.repos.d/docker-ce.repo
+    mode: "0644"
+
+- name: Point docker-ce.repo baseurl to Tencent Cloud mirror
+  ansible.builtin.replace:
+    path: /etc/yum.repos.d/docker-ce.repo
+    regexp: 'https://download\.docker\.com'
+    replace: 'https://mirrors.cloud.tencent.com/docker-ce'
+
+- name: Install Docker CE and Compose plugin
+  ansible.builtin.yum:
+    name:
+      - docker-ce
+      - docker-ce-cli
+      - containerd.io
+      - docker-compose-plugin
+    state: present
+
+- name: Ensure /etc/docker directory exists
+  ansible.builtin.file:
+    path: /etc/docker
+    state: directory
+    mode: "0755"
+
+- name: Configure Docker daemon registry mirror and log rotation
+  ansible.builtin.template:
+    src: daemon.json.j2
+    dest: /etc/docker/daemon.json
+    mode: "0644"
+  notify: Restart docker
+
+- name: Ensure Docker daemon is enabled and running
+  ansible.builtin.systemd:
+    name: docker
+    state: started
+    enabled: true
+
+- name: Flush handlers to ensure mirror config is active
+  ansible.builtin.meta: flush_handlers

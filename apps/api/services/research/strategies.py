@@ -5,11 +5,13 @@ import hashlib
 import json
 from typing import Optional
 
-from fastapi import APIRouter, Header, Request
+from fastapi import APIRouter, Body, Header, Request
 from pydantic import BaseModel, Field
 
-from qalib.envelope import (CODE_BAD_PARAM, CODE_CONFLICT, CODE_NOT_FOUND, CODE_STATE_CONFLICT,
+from qalib.config import API_PREFIX, PORT_AGENT, svc_url
+from qalib.envelope import (CODE_BAD_PARAM, CODE_CONFLICT, CODE_NOT_FOUND, CODE_VALIDATION, CODE_STATE_CONFLICT,
                             ApiError, ok, page)
+from qalib.rpc import Rpc, RpcError
 
 from . import assets_service as assets
 from . import runs_service as runs_svc
@@ -19,8 +21,9 @@ from .runs_service import DEFAULT_BACKTEST
 from .validator import validate_strategy_code
 
 router = APIRouter()
+agent_rpc = Rpc(svc_url(PORT_AGENT), timeout=15.0)
 
-_SORT_KEYS = {"updated_at", "created_at", "name"}
+_SORT_KEYS = {"updated_at", "created_at", "name", "total_return", "sharpe"}
 
 
 def _get_strategy_or_404(user: dict, sid: str):
@@ -66,8 +69,25 @@ def strategy_page(user: dict = UserDep, market: Optional[str] = None, reference_
         args += [f"%{q}%", f"%{q}%"]
     if sort_by not in _SORT_KEYS:
         sort_by = "updated_at"
-    direction = "ASC" if sort_order.lower() == "asc" else "DESC"
+    desc = sort_order.lower() != "asc"
     total = db.val(f"SELECT COUNT(*) FROM strategies WHERE {where}", tuple(args))
+    if sort_by in ("total_return", "sharpe"):
+        rows = db.all(f"SELECT * FROM strategies WHERE {where} ORDER BY updated_at DESC", tuple(args))
+        all_items = []
+        for r in rows:
+            summary, thumb = _last_success_summary(user["id"], r["id"])
+            all_items.append({
+                "id": r["id"], "name": r["name"], "description": r["description"],
+                "market": r["market"], "reference_market": r["reference_market"],
+                "updated_at": r["updated_at"], "last_run_summary": summary, "equity_thumbnail": thumb,
+            })
+        with_val = [x for x in all_items if (x.get("last_run_summary") or {}).get(sort_by) is not None]
+        no_val = [x for x in all_items if (x.get("last_run_summary") or {}).get(sort_by) is None]
+        with_val.sort(key=lambda x: float(x["last_run_summary"][sort_by]), reverse=desc)
+        items = (with_val + no_val)[offset:offset + limit]
+        return ok(page(items, total, offset, limit))
+
+    direction = "DESC" if desc else "ASC"
     rows = db.all(f"SELECT * FROM strategies WHERE {where} ORDER BY {sort_by} {direction} LIMIT ? OFFSET ?",
                   tuple(args + [limit, offset]))
     items = []
@@ -173,6 +193,10 @@ def patch_strategy(sid: str, body: StrategyPatch, user: dict = UserDep):
     row = _get_strategy_or_404(user, sid)
     if body.revision != row["revision"]:
         raise ApiError(CODE_CONFLICT, f"修订号不匹配：当前 revision={row['revision']}")
+    if body.code is not None and body.code.strip():
+        v = validate_strategy_code(body.code, row["market"], row["reference_market"])
+        if not v["ok"]:
+            raise ApiError(CODE_VALIDATION, "策略代码校验未通过", data={"errors": v["errors"]})
     params = uj(row["parameters"], {"backtest": {}, "strategy": {}}) or {}
     if body.parameters is not None:
         merged = {"backtest": params.get("backtest", {}), "strategy": params.get("strategy", {})}
@@ -297,6 +321,9 @@ def _get_version(user: dict, sid: str, vid: str):
 def restore_version(sid: str, vid: str, user: dict = UserDep):
     row = _get_strategy_or_404(user, sid)
     v = _get_version(user, sid, vid)
+    val = validate_strategy_code(v["code"] or "", row["market"], row["reference_market"])
+    if not val["ok"]:
+        raise ApiError(CODE_VALIDATION, "版本代码未通过当前校验规则，无法恢复", data={"errors": val["errors"]})
     with db.tx() as conn:
         conn.execute("UPDATE strategies SET code=?, parameters=?, revision=revision+1, updated_at=? WHERE id=?",
                      (v["code"], v["parameters"], now(), sid))
@@ -323,27 +350,92 @@ def delete_version(sid: str, vid: str, user: dict = UserDep):
     return ok(None)
 
 
-# ---------------- AI repair / optimize (agent domain placeholders) ----------------
-# v3: conversations live in the agent service (chat.sqlite3). The orchestrator is
-# parallel work; keep the contract shape and emit placeholder ids the agent domain
-# can adopt later (lead informed).
+# ---------------- AI repair / optimize (delegated to agent service) ----------------
+
+class AiStrategyIn(BaseModel):
+    code: Optional[str] = None
+    errors: Optional[list] = None
+
 
 def _agent_placeholder(user: dict, strategy_row, kind: str, extra_ctx: str = "") -> dict:
     return {
         "conversation_id": new_id("cv"),
         "run_id": new_id("ar"),
         "queued": True,
-        "note": f"AI {kind}已排队（Agent 域并行开发中；会话将由 agent 服务接管）{extra_ctx}",
+        "note": f"AI {kind}已排队（agent 服务离线兜底）{extra_ctx}",
     }
 
 
+def _start_strategy_agent_run(user: dict, strategy_row, kind: str, title: str, prompt: str) -> dict:
+    try:
+        conv = agent_rpc.post(API_PREFIX + "/chat/conversations", user=user, json_body={"title": title[:60]})
+        cid = (conv or {}).get("id")
+        if not cid:
+            return _agent_placeholder(user, strategy_row, kind)
+        run = agent_rpc.post(API_PREFIX + "/chat/runs", user=user, json_body={
+            "conversation_id": cid,
+            "input": prompt,
+            "active_strategy_id": strategy_row["id"],
+            "approval_mode": "ask",
+        })
+        return {
+            "conversation_id": (run or {}).get("conversation_id") or cid,
+            "run_id": (run or {}).get("run_id") or new_id("ar"),
+            "queued": True,
+        }
+    except RpcError as e:
+        if e.status >= 500:
+            return _agent_placeholder(user, strategy_row, kind)
+        raise ApiError(e.code, e.message)
+
+
 @router.post("/strategy/{sid}/ai-repair")
-def ai_repair(sid: str, user: dict = UserDep):
+def ai_repair(sid: str, user: dict = UserDep, body: Optional[AiStrategyIn] = Body(default=None)):
     row = _get_strategy_or_404(user, sid)
-    return ok(_agent_placeholder(user, row, "修复", "：最近校验/回测错误"), status_code=202)
+    target_code = (body.code if body and body.code is not None else row["code"]) or ""
+    val = validate_strategy_code(target_code, row["market"], row["reference_market"])
+    val_errors = val.get("errors") or (body.errors if body and body.errors else [])
+    failed_run = db.one(
+        "SELECT id, error, created_at FROM runs WHERE asset_type='strategy' AND asset_id=? AND user_id=? AND status='failed' ORDER BY created_at DESC LIMIT 1",
+        (sid, user["id"]),
+    )
+    diag_lines = []
+    if val_errors:
+        diag_lines.append("语法/规范校验错误：\n" + "\n".join(f"- {e.get('message') or e}" if isinstance(e, dict) else f"- {e}" for e in val_errors[:8]))
+    if failed_run and failed_run["error"]:
+        diag_lines.append(f"最近一次回测失败信息（run={failed_run['id']}）：{failed_run['error']}")
+    if not diag_lines:
+        diag_lines.append("当前代码未检出显式语法错误，请排查潜在运行时异常（如空历史K线、None收盘价、持仓键判断、股票手数/期货开平仓API误用）并修复加固。")
+    diag_block = "\n".join(diag_lines)
+    prompt = (
+        f"请帮我修复策略「{row['name']}」（id={sid}，市场={row['market']}/{row['reference_market']}）。\n\n"
+        f"【诊断线索】\n{diag_block}\n\n"
+        f"【当前策略代码】\n```python\n{target_code[:6000]}\n```\n\n"
+        f"请定位问题根因，编写符合平台规范的完整可运行策略代码，直接调用 edit_strategy 工具（strategy_id=\"{sid}\"）提交修复代码，并简要说明修复点。"
+    )
+    res = _start_strategy_agent_run(user, row, "修复", f"AI 修复 · {row['name']}", prompt)
+    return ok(res, status_code=202)
 
 
 @router.post("/strategy/{sid}/ai-optimize")
-def ai_optimize(sid: str, user: dict = UserDep):
+def ai_optimize(sid: str, user: dict = UserDep, body: Optional[AiStrategyIn] = Body(default=None)):
     row = _get_strategy_or_404(user, sid)
-    return ok(_agent_placeholder(user, row, "优化", "：最近成功回测基线"), status_code=202)
+    target_code = (body.code if body and body.code is not None else row["code"]) or ""
+    summary, _ = _last_success_summary(user["id"], sid)
+    if summary:
+        baseline = (
+            f"最近回测基线（run={summary.get('run_id')}）：累计收益 {summary.get('total_return')}，"
+            f"年化收益 {summary.get('annual_return')}，夏普 {summary.get('sharpe')}，"
+            f"最大回撤 {summary.get('max_drawdown')}，交易 {summary.get('trade_count')} 笔。"
+        )
+    else:
+        baseline = "暂无历史成功回测基线，请结合代码逻辑进行信号质量与风控结构优化。"
+    prompt = (
+        f"请帮我优化策略「{row['name']}」（id={sid}，市场={row['market']}/{row['reference_market']}）。\n\n"
+        f"【回测基线】\n{baseline}\n\n"
+        f"【当前策略代码】\n```python\n{target_code[:6000]}\n```\n\n"
+        f"请从趋势/动量过滤、波动率动态仓位或止损止盈风控等维度优化该策略（注意仅可使用 math/statistics 标准库与平台 ctx API，保留可调参数在 STRATEGY_PARAMS 中），"
+        f"直接调用 edit_strategy 工具（strategy_id=\"{sid}\"）提交优化后的完整代码，并总结核心改进点。"
+    )
+    res = _start_strategy_agent_run(user, row, "优化", f"AI 优化 · {row['name']}", prompt)
+    return ok(res, status_code=202)

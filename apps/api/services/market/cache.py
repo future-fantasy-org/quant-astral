@@ -21,7 +21,7 @@ from qalib.db import Database
 from .models import SCHEMA
 
 CACHE_START = date(2018, 1, 1)
-TAIL_REFRESH_MINUTES = 30
+TAIL_REFRESH_MINUTES = 5
 
 
 def _now_iso() -> str:
@@ -47,11 +47,26 @@ class MarketCache:
             return None
 
     def is_fresh(self, symbol: str) -> bool:
-        """Cached data can be served without re-pulling akshare."""
+        """Cached data can be served without re-pulling akshare.
+
+        - Stale across calendar days.
+        - On the same day, if now >= 15:15 and last fetch was before 15:15, force
+          one post-close refresh so today's closing bar is pulled.
+        - Otherwise fresh for TAIL_REFRESH_MINUTES (5m) during trading, or until
+          end of day once fetched after 15:15.
+        """
         fa = self.fetched_at(symbol)
         if fa is None:
             return False
-        return (datetime.now() - fa) < timedelta(minutes=TAIL_REFRESH_MINUTES) or fa.date() >= date.today()
+        now = datetime.now()
+        if fa.date() < now.date():
+            return False
+        close_cutoff = now.replace(hour=15, minute=15, second=0, microsecond=0)
+        if now >= close_cutoff:
+            if fa < close_cutoff:
+                return False
+            return True
+        return (now - fa) < timedelta(minutes=TAIL_REFRESH_MINUTES)
 
     def get_daily(self, symbol: str, start: Optional[date] = None, end: Optional[date] = None,
                   force: bool = False) -> Optional[tuple[list[dict], str]]:

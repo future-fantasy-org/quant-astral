@@ -12,25 +12,30 @@ from qalib import config
 from qalib.envelope import ApiError, CODE_LLM_UNAVAILABLE
 
 
-def llm_available() -> bool:
+def llm_available(api_key: Optional[str] = None) -> bool:
     if os.getenv("QA_LLM_DISABLE", "") == "1":
         return False
-    return bool(getattr(config, "LLM_API_KEY", ""))
+    return bool((api_key or "").strip() or getattr(config, "LLM_API_KEY", ""))
 
 
-def chat(messages: list[dict], temperature: float = 0.3, timeout: float = 60.0,
-         model: Optional[str] = None) -> str:
+def chat(messages: list[dict], temperature: float = 0.3, timeout: float = 120.0,
+         model: Optional[str] = None, base_url: Optional[str] = None,
+         api_key: Optional[str] = None, max_tokens: Optional[int] = None) -> str:
     """One chat completion; returns assistant text content."""
-    if not llm_available():
+    resolved_key = (api_key or "").strip() or getattr(config, "LLM_API_KEY", "")
+    if not llm_available(resolved_key):
         raise ApiError(CODE_LLM_UNAVAILABLE, "LLM 未配置 API Key，无法调用")
-    url = config.LLM_BASE_URL.rstrip("/") + "/chat/completions"
-    payload = {
+    resolved_url = ((base_url or "").strip() or config.LLM_BASE_URL).rstrip("/")
+    url = resolved_url + "/chat/completions"
+    payload: dict[str, Any] = {
         "model": model or config.LLM_MODEL,
         "messages": messages,
         "temperature": temperature,
         "stream": False,
     }
-    headers = {"Authorization": f"Bearer {config.LLM_API_KEY}", "Content-Type": "application/json"}
+    if max_tokens is not None:
+        payload["max_tokens"] = int(max_tokens)
+    headers = {"Authorization": f"Bearer {resolved_key}", "Content-Type": "application/json"}
     try:
         resp = httpx.post(url, json=payload, headers=headers, timeout=timeout)
     except httpx.HTTPError as e:

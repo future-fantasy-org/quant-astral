@@ -63,9 +63,11 @@ def classify(symbol: str) -> str:
     if symbol == BENCHMARK_SYMBOL:
         return "index"
     if symbol.endswith(".SH"):
-        return "etf" if symbol.startswith("5") else "stock"
+        return "etf" if symbol.startswith(("51", "52", "56", "58", "5")) else "stock"
     if symbol.endswith(".SZ"):
         return "etf" if symbol.startswith("15") else "stock"
+    if "." not in symbol and symbol.isalpha():
+        return "futures"
     return "stock"
 
 
@@ -110,16 +112,50 @@ def _ak_stock_instruments() -> list[dict]:
     return items
 
 
+def _ak_etf_instruments() -> list[dict]:
+    """Full A-share ETF list from akshare (Sina), cached for the day."""
+    key, day = "ak_etf_list", date.today().isoformat()
+    cached = cache.meta_get_json(key)
+    if cached and cached.get("day") == day:
+        return cached.get("items", [])
+    try:
+        items = adapter.etf_list() if _wants_real() else None
+    except Exception as exc:
+        logger.warning("etf_list failed: %s", exc)
+        items = None
+    items = items or []
+    if items:
+        cache.meta_set_json(key, {"day": day, "items": items})
+    return items
+
+
+def _ak_futures_instruments() -> list[dict]:
+    """Full domestic futures dominant contracts from akshare (Sina), cached for the day."""
+    key, day = "ak_futures_list", date.today().isoformat()
+    cached = cache.meta_get_json(key)
+    if cached and cached.get("day") == day:
+        return cached.get("items", [])
+    try:
+        items = adapter.futures_list() if _wants_real() else None
+    except Exception as exc:
+        logger.warning("futures_list failed: %s", exc)
+        items = None
+    items = items or []
+    if items:
+        cache.meta_set_json(key, {"day": day, "items": items})
+    return items
+
+
 def all_instruments() -> list[dict]:
-    """akshare full A-shares + built-in ETF/futures/index (deduped by symbol)."""
-    ak_stocks = _ak_stock_instruments()
+    """akshare full A-shares + full ETFs + full domestic futures + built-ins (deduped)."""
     by_symbol: dict[str, dict] = {}
-    if ak_stocks:
-        for i in ak_stocks:
-            by_symbol[i["symbol"]] = i
-    # built-ins win (ETF/futures/index never come from the akshare stock list)
+    # Put curated built-ins first so flagship ETFs/futures/bluechips appear at top
     for i in syn.INSTRUMENTS:
         by_symbol[i["symbol"]] = i
+    for loader in (_ak_stock_instruments, _ak_etf_instruments, _ak_futures_instruments):
+        for i in loader():
+            if i["symbol"] not in by_symbol:
+                by_symbol[i["symbol"]] = i
     return list(by_symbol.values())
 
 
@@ -172,19 +208,21 @@ def _symbol_lock(symbol: str) -> threading.Lock:
         return _fetch_locks[symbol]
 
 
-def real_daily(symbol: str, start: date, end: date) -> Optional[tuple[list[dict], str]]:
+def real_daily(symbol: str, start: date, end: date, *, bypass_cache: bool = False) -> Optional[tuple[list[dict], str]]:
     """Fetch daily bars via akshare (cache-first, single-flight per symbol).
     None -> caller falls back to synthetic."""
     if not _wants_real():
         return None
-    cached = cache.get_daily(symbol, start, end)
-    if cached is not None:
-        return cached
-    # single-flight: concurrent requests for the same symbol collapse into one pull
-    with _symbol_lock(symbol):
-        cached = cache.get_daily(symbol, start, end)  # re-check after wait
+    if not bypass_cache:
+        cached = cache.get_daily(symbol, start, end)
         if cached is not None:
             return cached
+    # single-flight: concurrent requests for the same symbol collapse into one pull
+    with _symbol_lock(symbol):
+        if not bypass_cache:
+            cached = cache.get_daily(symbol, start, end)  # re-check after wait
+            if cached is not None:
+                return cached
         atype = classify(symbol)
         bars = None
         try:
@@ -209,13 +247,18 @@ def real_daily(symbol: str, start: date, end: date) -> Optional[tuple[list[dict]
 
 
 def real_minute(symbol: str, period: str) -> Optional[tuple[list[dict], str]]:
-    """Real minute bars for stocks/ETFs (EM, sina fallback). Futures stay synthetic."""
+    """Real minute bars for stocks, ETFs, and domestic futures via akshare."""
     if not _wants_real():
         return None
-    if market_of(symbol) != "stock" or classify(symbol) not in ("stock", "etf"):
-        return None
+    atype = classify(symbol)
     try:
-        bars = adapter.minute_bars(symbol, period)
+        if atype in ("stock", "etf"):
+            bars = adapter.minute_bars(symbol, period)
+        elif atype == "futures":
+            dom = FUTURES_DOMINANT.get(symbol, symbol + "0")
+            bars = adapter.futures_minute_bars(dom, period)
+        else:
+            bars = None
     except Exception as exc:
         logger.warning("real_minute(%s) failed: %s", symbol, exc)
         bars = None
@@ -290,10 +333,10 @@ def ext_instruments(request: Request, market: Optional[str] = None, asset_type: 
     return ok(page(items[offset:offset + limit], len(items), offset, limit))
 
 
-def ext_snapshot(request: Request, market: Optional[str] = None, symbol: str = ""):
+def ext_snapshot(request: Request, market: Optional[str] = None, symbol: str = "", refresh: bool = False):
     current_user(request)
     symbol = _require_symbol(symbol, market)
-    got = real_daily(symbol, date.today() - timedelta(days=20), date.today())
+    got = real_daily(symbol, date.today() - timedelta(days=20), date.today(), bypass_cache=refresh)
     if got and len(got[0]) >= 1:
         bars, src = got
         last = bars[-1]
@@ -443,13 +486,78 @@ def ext_close_quote(request: Request, market: Optional[str] = None, symbol: str 
     symbol = _require_symbol(symbol, market)
     _ensure_synthetic(symbol)
     data = syn.close_quote(symbol)
-    data.update(_meta_source("synthetic"))
+    # Re-anchor 5-level orderbook prices to the latest real akshare close when available
+    got = real_daily(symbol, date.today() - timedelta(days=20), date.today()) if _wants_real() else None
+    raw_close = (got[0][-1].get("c") or got[0][-1].get("close")) if (got and got[0]) else None
+    if raw_close:
+        real_last = float(raw_close)
+        tick = 0.01 if real_last < 100 else 0.05
+        asks = data.get("asks") or []
+        bids = data.get("bids") or []
+        for idx, row in enumerate(asks):
+            p = round(real_last + tick * (idx + 1), 2)
+            if isinstance(row, dict):
+                row["price"] = p
+            elif isinstance(row, list) and row:
+                row[0] = p
+        for idx, row in enumerate(bids):
+            p = round(max(0.01, real_last - tick * (idx + 1)), 2)
+            if isinstance(row, dict):
+                row["price"] = p
+            elif isinstance(row, list) and row:
+                row[0] = p
+        data["last"] = round(real_last, 2)
+        data["ts"] = f"{got[0][-1]['ts']}T15:00:00+08:00"
+        data.update(_meta_source(got[1]))
+    else:
+        data.update(_meta_source("synthetic"))
     return ok(data)
 
 
 def ext_context(request: Request, market: Optional[str] = None, symbol: str = ""):
     current_user(request)
     symbol = _require_symbol(symbol, market)
+    got = real_daily(symbol, date.today() - timedelta(days=380), date.today())
+    if got and len(got[0]) >= 5:
+        bars, src = got
+        closes = [b["c"] for b in bars]
+        vols = [b["v"] for b in bars]
+        amts = [b.get("a", 0.0) for b in bars]
+        last = bars[-1]
+        hi_52w = max(b["h"] for b in bars)
+        lo_52w = min(b["l"] for b in bars)
+        ret_20 = ((closes[-1] / closes[-21]) - 1) * 100 if len(closes) > 20 and closes[-21] else 0.0
+        ret_60 = ((closes[-1] / closes[-61]) - 1) * 100 if len(closes) > 60 and closes[-61] else 0.0
+        rets = [(closes[i] / closes[i - 1] - 1) for i in range(max(1, len(closes) - 20), len(closes)) if closes[i - 1]]
+        mean_r = sum(rets) / len(rets) if rets else 0.0
+        vol_20 = ((sum((r - mean_r) ** 2 for r in rets) / max(1, len(rets))) ** 0.5) * (252 ** 0.5) * 100
+        avg_amt_20 = sum(amts[-20:]) / min(20, len(amts)) if amts else 0.0
+        avg_vol_20 = sum(vols[-20:]) / min(20, len(vols)) if vols else 0.0
+        data = {
+            "symbol": symbol,
+            "groups": [
+                {
+                    "topic": "区间统计 (AKShare 真实行情)",
+                    "items": [
+                        {"label": "最新交易日", "value": str(last["ts"])[:10]},
+                        {"label": "20日涨跌幅", "value": f"{ret_20:+.2f}%"},
+                        {"label": "60日涨跌幅", "value": f"{ret_60:+.2f}%"},
+                        {"label": "20日年化波动", "value": f"{vol_20:.2f}%"},
+                    ],
+                },
+                {
+                    "topic": "流动性与区间极值",
+                    "items": [
+                        {"label": "52周最高价", "value": f"{hi_52w:.2f}"},
+                        {"label": "52周最低价", "value": f"{lo_52w:.2f}"},
+                        {"label": "20日均成交额", "value": f"{avg_amt_20 / 1e8:.2f} 亿" if avg_amt_20 >= 1e7 else f"{avg_amt_20 / 1e4:.1f} 万"},
+                        {"label": "20日均成交量", "value": f"{avg_vol_20 / 1e4:.1f} 万股"},
+                    ],
+                },
+            ],
+            **_meta_source(src),
+        }
+        return ok(data)
     _ensure_synthetic(symbol)
     data = syn.context(symbol)
     data.update(_meta_source("synthetic"))

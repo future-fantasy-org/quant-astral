@@ -8,8 +8,8 @@ from .templates import (INSTRUMENTS, detect_instrument, get_instrument,
                         ma_strategy_code, momentum_factor_code, volatility_factor_python)
 
 
-def detect_symbol(text: str, default: str = "600519.SH") -> str:
-    inst = detect_instrument(text)
+def detect_symbol(text: str, default: str = "600519.SH", context_text: str = "") -> str:
+    inst = detect_instrument(text) or (detect_instrument(context_text) if context_text else None)
     return inst["symbol"] if inst else default
 
 
@@ -20,10 +20,10 @@ def _futures_requested(text: str) -> bool:
     return bool(inst and inst.get("market") == "futures")
 
 
-def build_strategy_draft(text: str) -> dict:
-    inst = detect_instrument(text)
+def build_strategy_draft(text: str, context_text: str = "") -> dict:
+    inst = detect_instrument(text) or (detect_instrument(context_text) if context_text else None)
     note = None
-    futures = _futures_requested(text)
+    futures = _futures_requested(text) or (bool(context_text) and _futures_requested(context_text))
     if inst is None:
         inst = next(i for i in INSTRUMENTS if i["symbol"] == ("RB" if futures else "600519.SH"))
         note = f"未能解析用户标的（行情服务未命中），已使用默认标的 {inst['symbol']}（{inst['name']}）"
@@ -46,10 +46,10 @@ def build_strategy_draft(text: str) -> dict:
     }
 
 
-def build_factor_draft(text: str) -> dict:
-    m = re.search(r"(\d+)\s*日", text)
+def build_factor_draft(text: str, context_text: str = "") -> dict:
+    m = re.search(r"(\d+)\s*日", text) or (re.search(r"(\d+)\s*日", context_text) if context_text else None)
     window = int(m.group(1)) if m else 20
-    inst = detect_instrument(text)
+    inst = detect_instrument(text) or (detect_instrument(context_text) if context_text else None)
     market = inst.get("market") if inst else ("futures" if _futures_requested(text) else "stock")
     python_mode = "python" in text.lower() or "波动" in text or "类" in text
     if python_mode:

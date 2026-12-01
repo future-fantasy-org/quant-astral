@@ -1,0 +1,23 @@
+---
+- name: Deploy QuantAstral full stack (PostgreSQL + 7 microservices + Nginx)
+  hosts: quant-astral
+  become: true
+  vars_files:
+    - ../group_vars/all.yml
+  pre_tasks:
+    - name: Verify required deployment secrets are loaded in controller environment
+      ansible.builtin.assert:
+        that:
+          - postgres_password | length >= 12
+          - qa_jwt_secret | length >= 24
+          - qa_internal_token | length >= 16
+          - qa_admin_init_password | length >= 6
+          - qa_demo_init_password | length >= 6
+        fail_msg: "Missing required secrets. Source deploy/.secrets.env or run ./deploy/deploy.sh."
+      run_once: true
+      delegate_to: localhost
+
+  roles:
+    - system_init
+    - docker
+    - quant_astral

@@ -264,8 +264,38 @@ def delete_version(fid: str, vid: str, user: dict = UserDep):
 
 class ToStrategyIn(BaseModel):
     name: Optional[str] = None
+    strategy_name: Optional[str] = None
     market: Optional[str] = None
     description: Optional[str] = None
+    top_n: Optional[int] = None
+    rebalance_days: Optional[int] = None
+
+
+def _start_factor_agent_run(user: dict, title: str, prompt: str, *, fid: str, sid: Optional[str] = None) -> dict:
+    from qalib.config import API_PREFIX, PORT_AGENT, svc_url
+    from qalib.rpc import Rpc, RpcError
+    rpc = Rpc(svc_url(PORT_AGENT), timeout=15.0)
+    try:
+        conv = rpc.post(API_PREFIX + "/chat/conversations", user=user, json_body={"title": title[:60]})
+        cid = (conv or {}).get("id")
+        if not cid:
+            return {"conversation_id": new_id("cv"), "run_id": new_id("ar"), "queued": True}
+        run = rpc.post(API_PREFIX + "/chat/runs", user=user, json_body={
+            "conversation_id": cid,
+            "input": prompt,
+            "active_factor_id": fid,
+            "active_strategy_id": sid,
+            "approval_mode": "ask",
+        })
+        return {
+            "conversation_id": (run or {}).get("conversation_id") or cid,
+            "run_id": (run or {}).get("run_id") or new_id("ar"),
+            "queued": True,
+        }
+    except RpcError as e:
+        if e.status >= 500:
+            return {"conversation_id": new_id("cv"), "run_id": new_id("ar"), "queued": True}
+        raise ApiError(e.code, e.message)
 
 
 @router.post("/factor/{fid}/to-strategy", status_code=201)
@@ -273,16 +303,38 @@ def to_strategy(fid: str, body: ToStrategyIn, user: dict = UserDep):
     row = _get_factor_or_404(user, fid)
     market = body.market or ("futures" if row["market"] == "futures" else "stock")
     reference_market = "futures" if market == "futures" else "stock"
-    sname = body.name or f"{row['name']}-策略"
+    sname = (body.strategy_name or body.name or f"{row['name']}-策略").strip()
     strat = assets.create_strategy(user["id"], sname,
-                                   body.description or f"由因子「{row['name']}」转化生成（待 Agent 生成代码）",
+                                   body.description or f"由因子「{row['name']}」转化生成的量化策略",
                                    market, reference_market)
-    return ok({"strategy_id": strat["id"], "conversation_id": new_id("cv"), "queued": True,
-               "note": "策略已创建；关联会话由 agent 域接管（并行开发中）"}, status_code=201)
+    rebal = body.rebalance_days or 5
+    prompt = (
+        f"请将因子「{row['name']}」（id={fid}，市场={market}，模式={row['code_type']}）转化为完整可运行的交易策略，"
+        f"并写入已创建的策略壳「{sname}」（strategy_id=\"{strat['id']}\"，建议调仓周期 {rebal} 日）。\n\n"
+        f"【因子定义】\n```\n{(row['code'] or '')[:4000]}\n```\n\n"
+        f"请直接调用 edit_strategy 工具（strategy_id=\"{strat['id']}\"）提交生成的策略代码，先不要自动发起回测。"
+    )
+    ag = _start_factor_agent_run(user, f"因子转策略 · {row['name']}", prompt, fid=fid, sid=strat["id"])
+    return ok({"strategy_id": strat["id"], **ag}, status_code=201)
 
 
 @router.post("/factor/{fid}/ai-optimize", status_code=202)
 def ai_optimize(fid: str, user: dict = UserDep):
-    _get_factor_or_404(user, fid)
-    return ok({"conversation_id": new_id("cv"), "run_id": new_id("ar"), "queued": True,
-               "note": "AI 优化已排队（Agent 域并行开发中）"}, status_code=202)
+    row = _get_factor_or_404(user, fid)
+    last_run = db.one(
+        "SELECT id, result FROM runs WHERE asset_type='factor' AND asset_id=? AND user_id=? AND status='succeeded' ORDER BY created_at DESC LIMIT 1",
+        (fid, user["id"]),
+    )
+    fd = ((uj(last_run["result"], {}) or {}).get("factor_data") or {}) if last_run else {}
+    baseline = (
+        f"最近因子分析基线：IC均值={fd.get('ic_mean')}，IR={fd.get('ir')}，t统计量={fd.get('t_stat')}。"
+        if fd else "暂无历史因子分析基线。"
+    )
+    prompt = (
+        f"请帮我优化因子「{row['name']}」（id={fid}，市场={row['market']}，模式={row['code_type']}）。\n\n"
+        f"【分析基线】\n{baseline}\n\n"
+        f"【当前因子定义】\n```\n{(row['code'] or '')[:4000]}\n```\n\n"
+        f"请从平滑降噪、波动率归一化或动量/反转周期改进角度优化该因子，直接调用 edit_factor 工具（factor_id=\"{fid}\"）提交优化后的因子代码，并简要说明改进逻辑。"
+    )
+    ag = _start_factor_agent_run(user, f"AI 优化因子 · {row['name']}", prompt, fid=fid)
+    return ok(ag, status_code=202)

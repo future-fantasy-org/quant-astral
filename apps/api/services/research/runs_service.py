@@ -31,21 +31,106 @@ def notify(user_id: str, title: str, content: str, type_: str = "task") -> None:
                      (new_id("n"), user_id, title, content, type_, "unread", now()))
 
 
-def wallet_charge(user_id: str, amount: float, reason: str) -> None:
-    row = db.one("SELECT computing_power FROM wallets WHERE user_id=?", (user_id,))
-    if row is None:
+def _wallet_refund(user_id: str, amount: float, reason: str) -> None:
+    try:
         with db.tx() as conn:
-            conn.execute("INSERT INTO wallets(user_id, updated_at) VALUES(?,?)", (user_id, now()))
-        power = 10000.0
-    else:
-        power = row["computing_power"]
-    if power < amount:
-        raise ApiError(CODE_QUOTA, f"算力不足：需要 {amount:.0f}，剩余 {power:.0f}（{reason}）")
+            conn.execute("UPDATE wallets SET computing_power=computing_power+?, updated_at=? WHERE user_id=?",
+                         (amount, now(), user_id))
+            conn.execute("INSERT INTO audit_log(user_id, action, target, detail, created_at) VALUES(?,?,?,?,?)",
+                         (user_id, "wallet", reason, json.dumps({"delta": amount}, ensure_ascii=False), now()))
+    except Exception:
+        pass  # refund is best-effort; ledger keeps the original charge auditable
+
+
+def _fail_run(run_id: str, message: str) -> None:
+    try:
+        with db.tx() as conn:
+            conn.execute("UPDATE runs SET status='failed', error=?, finished_at=? WHERE id=? AND status='queued'",
+                         (message, now(), run_id))
+    except Exception:
+        pass
+
+
+def wallet_charge(user_id: str, amount: float, reason: str) -> None:
+    """Atomic conditional decrement (no TOCTOU): the WHERE clause enforces the balance."""
     with db.tx() as conn:
-        conn.execute("UPDATE wallets SET computing_power=computing_power-?, updated_at=? WHERE user_id=?",
-                     (amount, now(), user_id))
+        conn.execute("INSERT OR IGNORE INTO wallets(user_id, updated_at) VALUES(?,?)", (user_id, now()))
+        cur = conn.execute(
+            "UPDATE wallets SET computing_power=computing_power-?, updated_at=? "
+            "WHERE user_id=? AND computing_power>=?",
+            (amount, now(), user_id, amount))
+        if cur.rowcount != 1:
+            power = conn.execute("SELECT computing_power FROM wallets WHERE user_id=?",
+                                 (user_id,)).fetchone()[0]
+            raise ApiError(CODE_QUOTA, f"算力不足：需要 {amount:.0f}，剩余 {power:.0f}（{reason}）")
+        balance = conn.execute("SELECT computing_power FROM wallets WHERE user_id=?",
+                               (user_id,)).fetchone()[0]
         conn.execute("INSERT INTO audit_log(user_id, action, target, detail, created_at) VALUES(?,?,?,?,?)",
-                     (user_id, "wallet", reason, json.dumps({"delta": -amount, "balance": power - amount}, ensure_ascii=False), now()))
+                     (user_id, "wallet", reason, json.dumps({"delta": -amount, "balance": balance}, ensure_ascii=False), now()))
+
+
+def ensure_wallet(user_id: str, initial_power: Optional[float] = None) -> dict:
+    with db.tx() as conn:
+        if initial_power is not None:
+            conn.execute(
+                "INSERT OR IGNORE INTO wallets(user_id, computing_power, updated_at) VALUES(?,?,?)",
+                (user_id, float(initial_power), now()),
+            )
+        else:
+            conn.execute("INSERT OR IGNORE INTO wallets(user_id, updated_at) VALUES(?,?)", (user_id, now()))
+        row = conn.execute(
+            "SELECT user_id, computing_power, free_balance, recharge_balance, gift_balance, subscription_balance, debt, updated_at "
+            "FROM wallets WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+    return dict(row)
+
+
+def wallets_batch(user_ids: list[str]) -> dict[str, dict]:
+    clean = [u for u in dict.fromkeys(user_ids) if u]
+    if not clean:
+        return {}
+    placeholders = ",".join("?" for _ in clean)
+    rows = db.all(
+        f"SELECT user_id, computing_power, free_balance, recharge_balance, gift_balance, subscription_balance, debt, updated_at "
+        f"FROM wallets WHERE user_id IN ({placeholders})",
+        tuple(clean),
+    )
+    return {r["user_id"]: dict(r) for r in rows}
+
+
+def wallet_adjust(user_id: str, delta: float, reason: str = "", operator: str = "") -> dict:
+    if delta == 0:
+        raise ApiError(CODE_BAD_PARAM, "delta 不能为 0")
+    ensure_wallet(user_id)
+    with db.tx() as conn:
+        cur = conn.execute(
+            "UPDATE wallets SET computing_power=computing_power+?, updated_at=? "
+            "WHERE user_id=? AND computing_power+? >= 0",
+            (delta, now(), user_id, delta),
+        )
+        if cur.rowcount != 1:
+            bal = conn.execute("SELECT computing_power FROM wallets WHERE user_id=?", (user_id,)).fetchone()[0]
+            raise ApiError(CODE_BAD_PARAM, f"算力不足以扣减：当前 {bal:.0f}，变更 {delta:+.0f}")
+        row = conn.execute(
+            "SELECT user_id, computing_power, updated_at FROM wallets WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+        balance = float(row["computing_power"])
+        note = reason or ("管理员增加算力" if delta > 0 else "管理员扣减算力")
+        conn.execute(
+            "INSERT INTO audit_log(user_id, action, target, detail, created_at) VALUES(?,?,?,?,?)",
+            (
+                user_id,
+                "wallet_adjust",
+                operator or "admin",
+                json.dumps({"delta": delta, "balance": balance, "reason": note, "operator": operator}, ensure_ascii=False),
+                now(),
+            ),
+        )
+    sign = "+" if delta > 0 else ""
+    notify(user_id, "算力额度变更", f"管理员已为您调整算力 {sign}{delta:.0f}（原因：{note}），当前余额 {balance:.0f}。", "system")
+    return {"user_id": user_id, "delta": delta, "computing_power": balance, "updated_at": row["updated_at"]}
 
 
 # ---------------------------------------------------------------- shared
@@ -96,6 +181,9 @@ def _strategy_symbols(code_params: dict, market: str) -> list[str]:
 def run_snapshot(row) -> dict:
     params = uj(row["params"], {}) or {}
     metrics = uj(row["metrics"])
+    factor_data = None
+    if row["run_type"] == "factor_analysis":
+        factor_data = (uj(row["result"], {}) or {}).get("factor_data")
     return {
         "id": row["id"],
         "strategy_id": row["asset_id"] if row["asset_type"] == "strategy" else None,
@@ -105,6 +193,7 @@ def run_snapshot(row) -> dict:
         "cancel_requested": bool(row["cancel_requested"]),
         "params": params, "progress": uj(row["progress"], {}) or {},
         "metrics": metrics,
+        "factor_data": factor_data,
         "performance_preview": ({
             "total_return": metrics.get("total_return"), "sharpe": metrics.get("sharpe"),
             "max_drawdown": metrics.get("max_drawdown"), "trade_count": metrics.get("trade_count"),
@@ -204,8 +293,6 @@ def submit_backtest(user: dict, strategy_id: str, bt_override: Optional[dict], s
     v = validate_strategy_code(strat["code"], strat["market"], strat["reference_market"])
     if not v["ok"]:
         raise ApiError(CODE_STATE_CONFLICT, "代码校验未通过，请先修复", data={"errors": v["errors"]})
-    if deduct:
-        wallet_charge(user["id"], COST_BACKTEST, "回测运行")
     existing_params = uj(strat["parameters"], {"backtest": dict(DEFAULT_BACKTEST), "strategy": {}})
     bt = {**DEFAULT_BACKTEST, **existing_params.get("backtest", {}), **(bt_override or {})}
     # STRATEGY_PARAMS in the code is the source of truth for the run snapshot;
@@ -232,11 +319,20 @@ def submit_backtest(user: dict, strategy_id: str, bt_override: Optional[dict], s
         if idem_key:
             conn.execute("INSERT OR IGNORE INTO idempotency_keys(key, user_id, fingerprint, run_id, created_at) VALUES(?,?,?,?,?)",
                          (idem_key, user["id"], fingerprint or "", run_id, now()))
-    _submit_execute_job({
-        "run_id": run_id, "kind": "backtest", "code": strat["code"],
-        "params": {"backtest": bt, "strategy": sp, "init_balance": bt.get("init_balance", 1_000_000)},
-        "market": strat["market"], "symbols": symbols, "dates": dates,
-    })
+    # charge AFTER the job is accepted by execution: a failed submit never deducts
+    # (quota check still happens first thing below, so a broke user cannot queue work)
+    if deduct:
+        wallet_charge(user["id"], COST_BACKTEST, "回测运行")
+    try:
+        _submit_execute_job({
+            "run_id": run_id, "kind": "backtest", "code": strat["code"],
+            "params": {"backtest": bt, "strategy": sp, "init_balance": bt.get("init_balance", 1_000_000)},
+            "market": strat["market"], "symbols": symbols, "dates": dates,
+        })
+    except Exception:
+        _wallet_refund(user["id"], COST_BACKTEST, "回测运行（提交失败退款）")
+        _fail_run(run_id, "execution 服务不可达，任务未提交（算力已退回）")
+        raise ApiError(CODE_STATE_CONFLICT, "执行服务不可达，无法提交回测（算力已退回）")
     return {"run_id": run_id, "status": "queued", "params": {k: v2 for k, v2 in params.items() if k != "__code"}}
 
 
@@ -433,6 +529,7 @@ def _execute_tuning(tuning_id: str, user_id: str) -> None:
         sub = submit_backtest({"id": user_id}, strat["id"], None, None, deduct=False)
         with db.tx() as conn:
             conn.execute("UPDATE tuning_tasks SET baseline_run_id=? WHERE id=?", (sub["run_id"], tuning_id))
+            conn.execute("UPDATE runs SET tuning_id=? WHERE id=?", (tuning_id, sub["run_id"]))
         _wait_run(sub["run_id"])
         for cand in candidates:
             if db.val("SELECT status FROM tuning_tasks WHERE id=?", (tuning_id,)) != "running":
@@ -459,36 +556,52 @@ def _execute_tuning(tuning_id: str, user_id: str) -> None:
             conn.execute("UPDATE tuning_tasks SET status='failed', finished_at=? WHERE id=?", (now(), tuning_id))
 
 
+def _tuning_row_item(r, space: dict, objective: str, is_baseline: bool = False) -> dict:
+    metrics = uj(r["metrics"], {}) or {}
+    result = uj(r["result"], {}) or {}
+    progress = uj(r["progress"], {}) or {}
+    cand_params = (uj(r["params"], {}) or {}).get("strategy", {})
+    return {
+        "run_id": r["id"],
+        "candidate_params": {} if is_baseline else {k: cand_params.get(k) for k in space},
+        "effective_params": cand_params,
+        "status": r["status"],
+        "objective_value": metrics.get(objective),
+        "metrics": metrics,
+        "equity_thumbnail": [{"ts": p["ts"], "equity": p["equity"]} for p in result.get("equity", [])[-120:]],
+        "error": r["error"],
+        "applied_at": progress.get("applied_at"),
+    }
+
+
 def tuning_detail(tuning_id: str, user_id: str) -> dict:
     t = db.one("SELECT * FROM tuning_tasks WHERE id=? AND user_id=?", (tuning_id, user_id))
     if not t:
         raise ApiError(CODE_NOT_FOUND, "调优任务不存在")
     rows = db.all("SELECT * FROM runs WHERE tuning_id=? ORDER BY created_at", (tuning_id,))
     space = uj(t["param_space"], {}) or {}
-    candidates = []
+    base_id = t["baseline_run_id"]
+    base_row = db.one("SELECT * FROM runs WHERE id=?", (base_id,)) if base_id else None
+
+    cand_items = []
     for r in rows:
-        if r["id"] == t["baseline_run_id"]:
+        if r["id"] == base_id:
             continue
-        metrics = uj(r["metrics"], {}) or {}
-        result = uj(r["result"], {}) or {}
-        cand_params = (uj(r["params"], {}) or {}).get("strategy", {})
-        candidates.append({
-            "run_id": r["id"],
-            "candidate_params": {k: cand_params.get(k) for k in space},
-            "effective_params": cand_params, "status": r["status"],
-            "objective_value": metrics.get(t["objective"]),
-            "metrics": metrics,
-            "equity_thumbnail": [{"ts": p["ts"], "equity": p["equity"]} for p in result.get("equity", [])[-120:]],
-            "error": r["error"], "applied_at": None,
-        })
-    finished = sum(1 for c in candidates if c["status"] in ("succeeded", "failed", "cancelled"))
+        cand_items.append(_tuning_row_item(r, space, t["objective"], is_baseline=False))
+
+    items_out = ([_tuning_row_item(base_row, space, t["objective"], is_baseline=True)] if base_row else []) + cand_items
+    planned_cands = len(_grid(space, TUNING_MAX_CANDIDATES)) if space else len(cand_items)
+    expected_cands = max(len(cand_items), planned_cands) if t["status"] in ("queued", "running") else len(cand_items)
+    has_base = 1 if (base_row or t["status"] in ("queued", "running")) else 0
+    total = expected_cands + has_base
+    finished = sum(1 for c in items_out if c["status"] in ("succeeded", "failed", "cancelled"))
     return {
         "id": t["id"], "strategy_id": t["strategy_id"], "objective": t["objective"], "status": t["status"],
-        "baseline_run_id": t["baseline_run_id"], "best_run_id": t["best_run_id"],
+        "baseline_run_id": base_id, "best_run_id": t["best_run_id"],
         "source_code_hash": t["source_code_hash"], "source_params": uj(t["source_params"], {}),
         "param_space": space, "unused_params": uj(t["unused_params"], []),
-        "total": len(candidates) + (1 if t["baseline_run_id"] else 0), "finished": finished,
-        "candidates": candidates, "created_at": t["created_at"], "finished_at": t["finished_at"],
+        "total": total, "finished": finished,
+        "candidates": items_out, "created_at": t["created_at"], "finished_at": t["finished_at"],
     }
 
 
@@ -513,7 +626,8 @@ def apply_candidate(user: dict, tuning_id: str, run_id: str) -> dict:
         conn.execute("UPDATE strategies SET code=?, parameters=?, revision=?, updated_at=? WHERE id=?",
                      (new_code, j({"backtest": (uj(strat["parameters"], {}) or {}).get("backtest", {}),
                                    "strategy": cand_params}), revision, now(), strat["id"]))
-        conn.execute("UPDATE runs SET progress=? WHERE id=?", (j({"stage": "applied", "percent": 100}), run_id))
+        conn.execute("UPDATE runs SET progress=? WHERE id=?",
+                     (j({"stage": "applied", "percent": 100, "applied_at": now()}), run_id))
     audit(user["id"], "tuning.apply", f"{tuning_id}/{run_id}", j(new_params))
     return {"code": new_code, "revision": revision, "applied_params": new_params,
             "note": "应用参数已覆盖 STRATEGY_PARAMS；保存版本需另行操作"}

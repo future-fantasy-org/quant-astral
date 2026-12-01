@@ -33,12 +33,17 @@ import json, sys, urllib.request, urllib.parse
 
 MARKET_URL = __import__("os").environ.get("QA_MARKET_URL", "http://127.0.0.1:8101")
 INTERNAL_TOKEN = __import__("os").environ.get("QA_INTERNAL_TOKEN", "")
+SKILL_USER_ID = __import__("os").environ.get("QA_SKILL_USER_ID", "skill-runner")
 
 def _klines(symbol, limit):
     for market in ("stock", "futures", "index"):
         url = (MARKET_URL + "/quantApi/agent_quant/api/market/klines?"
                + urllib.parse.urlencode({"market": market, "symbol": symbol, "period": "1d", "limit": limit}))
-        req = urllib.request.Request(url, headers={"X-Internal-Token": INTERNAL_TOKEN})
+        req = urllib.request.Request(url, headers={
+            "X-Internal-Token": INTERNAL_TOKEN,
+            "X-User-Id": SKILL_USER_ID,
+            "X-Username": "skill",
+        })
         try:
             with urllib.request.urlopen(req, timeout=10) as resp:
                 body = json.loads(resp.read().decode())
@@ -151,6 +156,7 @@ def execute_skill(user: dict, skill_id: str, conversation_id: Optional[str] = No
         env = dict(os.environ)
         env["QA_MARKET_URL"] = config.svc_url(config.PORT_MARKET)
         env["QA_INTERNAL_TOKEN"] = config.INTERNAL_TOKEN
+        env["QA_SKILL_USER_ID"] = str(user.get("id") or "skill-runner")
         proc = subprocess.run(
             [sys.executable, "qa_runner.py"],
             input=json.dumps({"inputs": inputs or {}}), capture_output=True, text=True,

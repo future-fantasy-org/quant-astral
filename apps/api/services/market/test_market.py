@@ -406,6 +406,7 @@ def test_index_and_etf_sina_fallback_called(monkeypatch, _pd):
 # ---------------- P2: minute real data fallback ----------------
 
 def test_minute_real_em_then_sina(monkeypatch, _pd):
+    monkeypatch.setenv("QA_AKSHARE_PREFER_SINA", "0")
     calls = []
 
     def fake_call(name, timeout=None, **kw):

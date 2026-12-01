@@ -1,0 +1,66 @@
+---
+- name: Install base system utilities on CentOS 7
+  ansible.builtin.yum:
+    name:
+      - curl
+      - tar
+      - yum-utils
+      - device-mapper-persistent-data
+      - lvm2
+    state: present
+
+- name: Check if swapfile already exists
+  ansible.builtin.stat:
+    path: /swapfile
+  register: swapfile_stat
+
+- name: Allocate 4GB swapfile for 2C2G stability
+  ansible.builtin.command: "dd if=/dev/zero of=/swapfile bs=1M count={{ swap_size_mb }}"
+  when: not swapfile_stat.stat.exists
+
+- name: Set strict permissions on swapfile
+  ansible.builtin.file:
+    path: /swapfile
+    mode: "0600"
+
+- name: Format swapfile if not already formatted
+  ansible.builtin.shell: "file /swapfile | grep -q 'swap file' || mkswap /swapfile"
+  register: mkswap_res
+  changed_when: "'Setting up swapspace' in mkswap_res.stdout"
+
+- name: Enable swapfile immediately if inactive
+  ansible.builtin.shell: "swapon --show | grep -q '/swapfile' || swapon /swapfile"
+  register: swapon_res
+  changed_when: false
+
+- name: Persist swapfile in /etc/fstab
+  ansible.builtin.lineinfile:
+    path: /etc/fstab
+    regexp: '^/swapfile\s+'
+    line: '/swapfile swap swap defaults 0 0'
+
+- name: Tune vm.swappiness and somaxconn for 2C2G workload
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/99-quant-astral.conf
+    mode: "0644"
+    content: |
+      vm.swappiness = 10
+      net.core.somaxconn = 1024
+  register: sysctl_conf
+
+- name: Apply sysctl settings
+  ansible.builtin.command: sysctl -p /etc/sysctl.d/99-quant-astral.conf
+  when: sysctl_conf.changed
+
+- name: Check whether firewalld is active
+  ansible.builtin.command: systemctl is-active firewalld
+  register: firewalld_state
+  failed_when: false
+  changed_when: false
+
+- name: Allow HTTP port 80 if firewalld is active
+  ansible.builtin.shell: |
+    firewall-cmd --permanent --add-service=http
+    firewall-cmd --permanent --add-service=https
+    firewall-cmd --reload
+  when: firewalld_state.rc == 0

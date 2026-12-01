@@ -15,9 +15,11 @@ export default defineConfig({
       '/quantApi': {
         target: 'http://127.0.0.1:8000',
         changeOrigin: true,
-        // 后端 SSE + 立即跟随的第二个请求在同一上游 socket 上会被 h11 流水线卡死；
-        // agent:false 让每个代理请求用独立连接，流式响应稳定。
         agent: false,
+      },
+      '/healthz': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true,
       },
     },
   },

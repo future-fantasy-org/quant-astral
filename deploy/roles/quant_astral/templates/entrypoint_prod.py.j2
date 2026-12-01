@@ -1,0 +1,120 @@
+"""Production process supervisor inside qa-api container (7 microservices, 127.0.0.1 internal + 0.0.0.0:8000 gateway)."""
+from __future__ import annotations
+
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import httpx
+
+BASE = Path(__file__).resolve().parent
+SERVICES: list[tuple[str, int, str]] = [
+    ("iam", 8106, "127.0.0.1"),
+    ("market", 8101, "127.0.0.1"),
+    ("research", 8102, "127.0.0.1"),
+    ("execution", 8103, "127.0.0.1"),
+    ("agent", 8104, "127.0.0.1"),
+    ("simulation", 8105, "127.0.0.1"),
+    ("gateway", 8000, "0.0.0.0"),
+]
+
+_PROCS: dict[str, subprocess.Popen] = {}
+_STOP = False
+
+
+def _alive(port: int) -> bool:
+    try:
+        with httpx.Client(timeout=2.0) as c:
+            return c.get(f"http://127.0.0.1:{port}/healthz").status_code == 200
+    except Exception:
+        return False
+
+
+def _spawn(name: str, port: int, host: str) -> subprocess.Popen:
+    env = os.environ.copy()
+    env.setdefault("PYTHONPATH", str(BASE))
+    cmd = [
+        sys.executable,
+        "-m",
+        "uvicorn",
+        f"services.{name}.main:app",
+        "--host",
+        host,
+        "--port",
+        str(port),
+        "--workers",
+        "1",
+        "--log-level",
+        "warning",
+    ]
+    print(f"[supervisor] starting {name} on {host}:{port}", flush=True)
+    return subprocess.Popen(cmd, cwd=str(BASE), env=env)
+
+
+def _wait_ready(name: str, port: int, timeout: float = 45.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline and not _STOP:
+        proc = _PROCS.get(name)
+        if proc and proc.poll() is not None:
+            raise RuntimeError(f"service {name} exited early with code {proc.returncode}")
+        if _alive(port):
+            print(f"[supervisor] {name} ready on :{port}", flush=True)
+            return
+        time.sleep(0.4)
+    raise RuntimeError(f"service {name} healthz timeout on :{port}")
+
+
+def _shutdown(*_args) -> None:
+    global _STOP
+    _STOP = True
+    for name, proc in reversed(list(_PROCS.items())):
+        if proc.poll() is None:
+            print(f"[supervisor] terminating {name}", flush=True)
+            proc.terminate()
+    for _, proc in reversed(list(_PROCS.items())):
+        try:
+            proc.wait(timeout=8)
+        except Exception:
+            proc.kill()
+
+
+def main() -> int:
+    signal.signal(signal.SIGTERM, _shutdown)
+    signal.signal(signal.SIGINT, _shutdown)
+
+    # Tier 1: IAM + foundation services
+    for name, port, host in SERVICES[:4]:
+        _PROCS[name] = _spawn(name, port, host)
+        _wait_ready(name, port)
+
+    # Tier 2: Agent + Simulation (depend on research/market/iam)
+    for name, port, host in SERVICES[4:6]:
+        _PROCS[name] = _spawn(name, port, host)
+        _wait_ready(name, port)
+
+    # Tier 3: Edge Gateway
+    g_name, g_port, g_host = SERVICES[6]
+    _PROCS[g_name] = _spawn(g_name, g_port, g_host)
+    _wait_ready(g_name, g_port)
+
+    print("[supervisor] all 7 services active", flush=True)
+
+    while not _STOP:
+        time.sleep(2.0)
+        for name, port, host in SERVICES:
+            if _STOP:
+                break
+            proc = _PROCS.get(name)
+            if proc is not None and proc.poll() is not None:
+                print(f"[supervisor] {name} exited ({proc.returncode}); restarting", flush=True)
+                time.sleep(1.5)
+                if not _STOP:
+                    _PROCS[name] = _spawn(name, port, host)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

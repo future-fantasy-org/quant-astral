@@ -44,15 +44,20 @@ _RENAME_FALLBACKS: dict[str, tuple[str, ...]] = {
     "stock_info_a_code_name": ("stock_info_a_code_name",),
     "tool_trade_date_hist_sina": ("tool_trade_date_hist_sina", "tool_trade_date_hist"),
     "stock_zh_a_hist_sina": ("stock_zh_a_hist_sina", "stock_zh_a_daily"),
+    "stock_zh_a_hist_tx": ("stock_zh_a_hist_tx",),
     "index_zh_daily_sina": ("index_zh_daily_sina", "stock_zh_index_daily", "index_zh_daily_em"),
+    "index_zh_daily_tx": ("index_zh_daily_tx",),
     "stock_zh_a_hist_min_em": ("stock_zh_a_hist_min_em", "stock_zh_a_minute_em"),
     "stock_zh_a_hist_min_sina": ("stock_zh_a_hist_min_sina", "stock_zh_a_minute"),
+    "fund_etf_category_sina": ("fund_etf_category_sina",),
+    "futures_display_main_sina": ("futures_display_main_sina",),
+    "futures_zh_min_sina": ("futures_zh_min_sina", "futures_zh_minute_sina"),
     "index_stock_cons_csindex": ("index_stock_cons_csindex",),
 }
 
 # bar field -> candidate dataframe column names (Chinese em / english sina)
 _COL_NAMES = {
-    "ts": ("日期", "date", "trade_date", "day"),
+    "ts": ("日期", "date", "trade_date", "day", "datetime"),
     "o": ("开盘", "开盘价", "open"),
     "h": ("最高", "最高价", "high"),
     "l": ("最低", "最低价", "low"),
@@ -258,45 +263,86 @@ def _sina_symbol(symbol: str) -> str:
     return ("sz" if symbol.endswith(".SZ") else "sh") + code
 
 
+def _prefer_sina() -> bool:
+    return os.getenv("QA_AKSHARE_PREFER_SINA", "0").strip().lower() in ("1", "true", "yes")
+
+
 # ---------------- public adapter functions (daily) ----------------
 
 def stock_daily(symbol: str, start: date, end: date) -> Optional[list[dict]]:
-    """symbol like '600519.SH'. EM first (bare code), sina fallback (sh600519, qfq).
-    data stays 'akshare' either way."""
+    """symbol like '600519.SH'. Supports Sina/Tencent/EM real akshare sources."""
     code6 = symbol.split(".")[0]
-    df = _call("stock_zh_a_hist_em", symbol=code6, period="daily",
-               start_date=_ymd(start), end_date=_ymd(end), adjust="qfq")
-    bars = _map_bars(df, volume_x100=True)
-    if bars:
-        return bars
-    df = _call("stock_zh_a_hist_sina", symbol=_sina_symbol(symbol), start_date="20100101",
-               end_date=_ymd(end), adjust="qfq")
-    bars = _map_bars(df, estimate_amount=True)
-    return _clip(bars, start, end) if bars else None
+    sina_sym = _sina_symbol(symbol)
+
+    def try_sina() -> Optional[list[dict]]:
+        df = _call("stock_zh_a_hist_sina", symbol=sina_sym, start_date="20100101",
+                   end_date=_ymd(end), adjust="qfq")
+        bars = _map_bars(df, estimate_amount=True)
+        return _clip(bars, start, end) if bars else None
+
+    def try_tx() -> Optional[list[dict]]:
+        df = _call("stock_zh_a_hist_tx", symbol=sina_sym, start_date=_ymd(start),
+                   end_date=_ymd(end), adjust="qfq")
+        bars = _map_bars(df, estimate_amount=True)
+        return _clip(bars, start, end) if bars else None
+
+    def try_em() -> Optional[list[dict]]:
+        df = _call("stock_zh_a_hist_em", symbol=code6, period="daily",
+                   start_date=_ymd(start), end_date=_ymd(end), adjust="qfq")
+        return _map_bars(df, volume_x100=True)
+
+    order = (try_sina, try_tx, try_em) if _prefer_sina() else (try_em, try_sina, try_tx)
+    for fn in order:
+        bars = fn()
+        if bars:
+            return bars
+    return None
 
 
 def etf_daily(symbol: str, start: date, end: date) -> Optional[list[dict]]:
     code6 = symbol.split(".")[0]
-    df = _call("fund_etf_hist_em", symbol=code6, period="daily",
-               start_date=_ymd(start), end_date=_ymd(end), adjust="qfq")
-    bars = _map_bars(df, volume_x100=True)
-    if bars:
-        return bars
-    df = _call("fund_etf_hist_sina", symbol=_sina_symbol(symbol))
-    bars = _map_bars(df, estimate_amount=True)
-    return _clip(bars, start, end) if bars else None
+    sina_sym = _sina_symbol(symbol)
+
+    def try_sina() -> Optional[list[dict]]:
+        df = _call("fund_etf_hist_sina", symbol=sina_sym)
+        bars = _map_bars(df, estimate_amount=True)
+        return _clip(bars, start, end) if bars else None
+
+    def try_em() -> Optional[list[dict]]:
+        df = _call("fund_etf_hist_em", symbol=code6, period="daily",
+                   start_date=_ymd(start), end_date=_ymd(end), adjust="qfq")
+        return _map_bars(df, volume_x100=True)
+
+    order = (try_sina, try_em) if _prefer_sina() else (try_em, try_sina)
+    for fn in order:
+        bars = fn()
+        if bars:
+            return bars
+    return None
 
 
 def index_daily(symbol: str = "sh000001", start: Optional[date] = None,
                 end: Optional[date] = None) -> Optional[list[dict]]:
-    df = _call("index_zh_daily_em", symbol=symbol)
-    bars = _map_bars(df)
-    if bars is None:
+    def try_sina() -> Optional[list[dict]]:
         df = _call("index_zh_daily_sina", symbol=symbol)
-        bars = _map_bars(df, estimate_amount=True)
-    if bars is None:
-        return None
-    return _clip(bars, start, end) or None
+        return _map_bars(df, estimate_amount=True)
+
+    def try_tx() -> Optional[list[dict]]:
+        df = _call("index_zh_daily_tx", symbol=symbol)
+        return _map_bars(df, estimate_amount=True)
+
+    def try_em() -> Optional[list[dict]]:
+        df = _call("index_zh_daily_em", symbol=symbol)
+        return _map_bars(df)
+
+    order = (try_sina, try_tx, try_em) if _prefer_sina() else (try_em, try_sina, try_tx)
+    for fn in order:
+        bars = fn()
+        if bars:
+            clipped = _clip(bars, start, end)
+            if clipped:
+                return clipped
+    return None
 
 
 def futures_daily(dominant_code: str, start: Optional[date] = None,
@@ -315,21 +361,100 @@ def futures_daily(dominant_code: str, start: Optional[date] = None,
 # ---------------- P2: minute bars ----------------
 
 def minute_bars(symbol: str, period: str = "1") -> Optional[list[dict]]:
-    """Real minute bars for a stock/ETF. period in 1|5|15|30|60.
+    """Real minute bars for a stock/ETF. period in 1|5|15|30|60."""
+    sina_sym = _sina_symbol(symbol)
 
-    EM first ('600519.SH' style symbol); sina fallback ('sh600519' style,
-    periods 1|5|15|30|60). Returns newest-last bars or None.
-    """
-    code = symbol.split(".")[0] if "." in symbol else symbol
-    df = _call("stock_zh_a_hist_min_em", symbol=symbol, period=period)
-    bars = _map_bars(df, estimate_amount=True)
-    if bars:
-        return bars
-    df = _call("stock_zh_a_hist_min_sina", symbol=_sina_symbol(symbol), period=period)
+    def try_sina() -> Optional[list[dict]]:
+        df = _call("stock_zh_a_hist_min_sina", symbol=sina_sym, period=period)
+        return _map_bars(df, estimate_amount=True)
+
+    def try_em() -> Optional[list[dict]]:
+        df = _call("stock_zh_a_hist_min_em", symbol=symbol, period=period)
+        return _map_bars(df, estimate_amount=True)
+
+    order = (try_sina, try_em) if _prefer_sina() else (try_em, try_sina)
+    for fn in order:
+        bars = fn()
+        if bars:
+            return bars
+    return None
+
+
+def futures_minute_bars(dominant_code: str, period: str = "1") -> Optional[list[dict]]:
+    """Real minute bars for domestic futures dominant contracts via Sina (1|5|15|30|60)."""
+    df = _call("futures_zh_min_sina", symbol=dominant_code, period=period)
     return _map_bars(df, estimate_amount=True)
 
 
 # ---------------- lists / calendar / universe ----------------
+
+def etf_list() -> Optional[list[dict]]:
+    """Full A-share ETF list from Sina via akshare (~900+ ETFs)."""
+    df = _call("fund_etf_category_sina", symbol="ETF基金")
+    if df is None or getattr(df, "empty", True):
+        return None
+    cols = list(df.columns)
+    scode = next((c for c in ("代码", "code", "symbol") if c in cols), None)
+    sname = next((c for c in ("名称", "name") if c in cols), None)
+    if not scode:
+        return None
+    out = []
+    for _, row in df.iterrows():
+        try:
+            raw = str(row[scode]).strip().lower()
+            if raw.startswith("sh"):
+                code6, suffix, exch = raw[2:].zfill(6), ".SH", "SSE"
+            elif raw.startswith("sz"):
+                code6, suffix, exch = raw[2:].zfill(6), ".SZ", "SZSE"
+            else:
+                code6 = raw.zfill(6)
+                suffix = ".SZ" if code6.startswith("15") else ".SH"
+                exch = "SZSE" if suffix == ".SZ" else "SSE"
+            out.append({
+                "symbol": code6 + suffix,
+                "name": str(row[sname]).strip() if sname else code6,
+                "trading_code": code6,
+                "exchange": exch,
+                "market": "stock",
+                "asset_type": "etf",
+            })
+        except Exception:
+            continue
+    return out or None
+
+
+def futures_list() -> Optional[list[dict]]:
+    """Full domestic futures dominant contracts from Sina via akshare (~80+ contracts)."""
+    df = _call("futures_display_main_sina")
+    if df is None or getattr(df, "empty", True):
+        return None
+    cols = list(df.columns)
+    scode = next((c for c in ("symbol", "代码") if c in cols), None)
+    sname = next((c for c in ("name", "名称") if c in cols), None)
+    sexch = next((c for c in ("exchange", "交易所") if c in cols), None)
+    if not scode:
+        return None
+    out = []
+    for _, row in df.iterrows():
+        try:
+            dom = str(row[scode]).strip().upper()
+            if not dom:
+                continue
+            base = dom[:-1] if dom.endswith("0") and len(dom) > 1 else dom
+            exch = str(row[sexch]).strip().upper() if sexch else "SHFE"
+            name = str(row[sname]).strip() if sname else base
+            out.append({
+                "symbol": base,
+                "name": name,
+                "trading_code": dom,
+                "dominant_id": dom,
+                "exchange": exch,
+                "market": "futures",
+                "asset_type": "futures",
+            })
+        except Exception:
+            continue
+    return out or None
 
 def stock_list() -> Optional[list[dict]]:
     """Full A-share code+name list: [{code, name}] with bare 6-digit codes."""

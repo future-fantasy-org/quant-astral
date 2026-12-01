@@ -19,6 +19,7 @@ from qalib.sse import sse_format, sse_response
 from . import db as agentdb  # noqa: F401  (re-exported for orchestrator: cs.db)
 from .db import db, new_id, now
 from .llm.templates import templates_payload
+from .models_admin import list_visible_models, resolve_run_model
 import json
 
 executor = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="qa-agent")
@@ -273,7 +274,7 @@ def _msg_dict(row) -> dict:
 def list_messages(user_id: str, conversation_id: str, offset: int, limit: int) -> dict:
     get_conversation(user_id, conversation_id)
     rows = db.all(
-        "SELECT * FROM messages WHERE conversation_id=? ORDER BY created_at LIMIT ? OFFSET ?",
+        "SELECT * FROM messages WHERE conversation_id=? ORDER BY created_at ASC, CASE WHEN role='user' THEN 0 ELSE 1 END ASC LIMIT ? OFFSET ?",
         (conversation_id, limit, offset),
     )
     total = db.val("SELECT COUNT(*) FROM messages WHERE conversation_id=?", (conversation_id,))
@@ -301,18 +302,46 @@ def set_feedback(user_id: str, message_id: str, feedback: Optional[str]) -> dict
     return _msg_dict(_load_message(message_id))
 
 
+def list_history_messages(conversation_id: str, exclude_ids: Optional[set[str]] = None,
+                          limit: int = 24) -> list[dict]:
+    """Return prior completed/partial messages in chronological order for LLM context."""
+    rows = db.all(
+        "SELECT * FROM messages WHERE conversation_id=? ORDER BY created_at DESC, CASE WHEN role='assistant' THEN 0 ELSE 1 END ASC, id DESC LIMIT ?",
+        (conversation_id, limit + 4),
+    )
+    excl = exclude_ids or set()
+    items = [_msg_dict(r) for r in reversed(rows) if r["id"] not in excl]
+    if len(items) > limit:
+        items = items[-limit:]
+    # Trim leading assistant messages so history always starts on a user turn
+    while items and items[0].get("role") != "user":
+        items.pop(0)
+    return items
+
+
+def latest_conversation_artifacts(conversation_id: str) -> dict[str, str]:
+    """Return latest linked asset_id per asset_type (e.g. {'strategy': 'st...', 'factor': 'fc...'})."""
+    rows = db.all(
+        "SELECT asset_type, asset_id FROM conversation_artifacts WHERE conversation_id=? ORDER BY created_at ASC, asset_id ASC",
+        (conversation_id,),
+    )
+    return {r["asset_type"]: r["asset_id"] for r in rows if r["asset_type"] and r["asset_id"]}
+
+
 def resend(user: dict, message_id: str, body: dict) -> dict:
     row = db.one("SELECT m.* FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE m.id=? AND c.user_id=?",
                  (message_id, user["id"]))
     if not row:
         raise ApiError(CODE_NOT_FOUND, "消息不存在")
     with db.tx() as conn:
-        conn.execute("DELETE FROM messages WHERE conversation_id=? AND created_at>? AND id<>?",
+        conn.execute("DELETE FROM messages WHERE conversation_id=? AND (created_at>? OR id=?)",
                      (row["conversation_id"], row["created_at"], message_id))
     return start_agent_run(
         user, conversation_id=row["conversation_id"], input_text=str(body.get("input") or row["content"]),
         model=body.get("model"), reasoning_effort=body.get("reasoning_effort"),
         approval_mode=body.get("approval_mode"),
+        active_strategy_id=body.get("active_strategy_id"),
+        active_factor_id=body.get("active_factor_id"),
     )
 
 
@@ -336,6 +365,8 @@ def start_agent_run(user: dict, conversation_id: Optional[str], input_text: str,
         conv = create_conversation(user["id"], input_text[:20])
         conversation_id = conv["id"]
 
+    model_cfg = resolve_run_model(user, model)
+    resolved_model = model_cfg["id"]
     run_id = new_id("ar")
     input_mid = new_id("msg")
     output_mid = new_id("msg")
@@ -350,7 +381,7 @@ def start_agent_run(user: dict, conversation_id: Optional[str], input_text: str,
         )
         conn.execute(
             "INSERT INTO agent_runs(id, conversation_id, user_id, input, model, reasoning_effort, approval_mode, status, created_at) VALUES(?,?,?,?,?,?,?,?,?)",
-            (run_id, conversation_id, user["id"], input_text, model or config.LLM_MODEL,
+            (run_id, conversation_id, user["id"], input_text, resolved_model,
              reasoning_effort or "medium", approval_mode, "queued", now()),
         )
         conn.execute("UPDATE conversations SET last_message_at=? WHERE id=?", (now(), conversation_id))
@@ -358,8 +389,9 @@ def start_agent_run(user: dict, conversation_id: Optional[str], input_text: str,
         _RUN_OPTS[run_id] = {
             "skill_ids": skill_ids or [], "active_strategy_id": active_strategy_id,
             "active_factor_id": active_factor_id, "template_id": template_id,
-            "translate_ctx": translate_ctx, "output_message_id": output_mid,
-            "user": dict(user),
+            "translate_ctx": translate_ctx, "input_message_id": input_mid,
+            "output_message_id": output_mid, "user": dict(user),
+            "model_cfg": model_cfg,
         }
     executor.submit(_run_agent, run_id)
     return {
@@ -527,8 +559,11 @@ def wait_approval(run_id: str, approval_id: str, timeout: float = 600.0) -> str:
 
 def link_artifact(conversation_id: str, asset_type: str, asset_id: str) -> None:
     with db.tx() as conn:
-        conn.execute("INSERT OR IGNORE INTO conversation_artifacts(conversation_id, asset_type, asset_id, created_at) VALUES(?,?,?,?)",
-                     (conversation_id, asset_type, asset_id, now()))
+        conn.execute(
+            "INSERT INTO conversation_artifacts(conversation_id, asset_type, asset_id, created_at) VALUES(?,?,?,?) "
+            "ON CONFLICT(conversation_id, asset_type, asset_id) DO UPDATE SET created_at=excluded.created_at",
+            (conversation_id, asset_type, asset_id, now()),
+        )
 
 
 # ---------------------------------------------------------------- models & templates & translate
@@ -677,7 +712,7 @@ def r_templates(user: dict = UserDep):
 
 @router.get(PREFIX + "/chat/models")
 def r_models(user: dict = UserDep):
-    return ok(list_models())
+    return ok(list_visible_models(user))
 
 
 @router.post(PREFIX + "/chat/translate")

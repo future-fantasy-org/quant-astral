@@ -20,14 +20,14 @@ def _sort_items(items: list, sort_by: str, sort_order: str) -> list:
     if sort_by not in _SORT_KEYS:
         raise ApiError(CODE_BAD_PARAM, f"sort_by 必须是 {'/'.join(sorted(_SORT_KEYS))}")
     reverse = sort_order.lower() != "asc"
-
-    def key(it: dict):
-        if sort_by == "created_at":
-            return (0, it.get("created_at") or "")
-        v = (it.get("metrics") or {}).get(sort_by)
-        return (0 if v is not None else 1, v if v is not None else 0)
-
-    return sorted(items, key=key, reverse=reverse)
+    if sort_by == "created_at":
+        return sorted(items, key=lambda it: it.get("created_at") or "", reverse=reverse)
+    # Keep runs with missing/null metrics (failed/cancelled) at the bottom regardless of sort direction
+    with_val = [it for it in items if (it.get("metrics") or {}).get(sort_by) is not None]
+    without_val = [it for it in items if (it.get("metrics") or {}).get(sort_by) is None]
+    with_val.sort(key=lambda it: float(it["metrics"][sort_by]), reverse=reverse)
+    without_val.sort(key=lambda it: it.get("created_at") or "", reverse=True)
+    return with_val + without_val
 
 
 def _runs_page(user: dict, run_type: str, asset_type: str, asset_id: Optional[str],
@@ -53,9 +53,21 @@ def _asset_page(user: dict, table: str, market: Optional[str], q: str, offset: i
         where += " AND name LIKE ?"
         args.append(f"%{q}%")
     total = db.val(f"SELECT COUNT(*) FROM {table} WHERE {where}", tuple(args))
-    rows = db.all(f"SELECT id, name, market, updated_at FROM {table} WHERE {where} ORDER BY updated_at DESC LIMIT ? OFFSET ?",
+    cols = "id, name, market, reference_market, updated_at" if table == "strategies" else "id, name, market, updated_at"
+    rows = db.all(f"SELECT {cols} FROM {table} WHERE {where} ORDER BY updated_at DESC LIMIT ? OFFSET ?",
                   tuple(args + [limit, offset]))
-    return ok(page([dict(r) for r in rows], total, offset, limit))
+    asset_type = "strategy" if table == "strategies" else "factor"
+    enriched = []
+    for r in rows:
+        d = dict(r)
+        stat = db.one(
+            "SELECT COUNT(*) AS cnt, MAX(created_at) AS last_at FROM runs WHERE user_id=? AND asset_type=? AND asset_id=?",
+            (user["id"], asset_type, d["id"]),
+        )
+        d["run_count"] = int(stat["cnt"]) if stat else 0
+        d["last_run_at"] = (stat["last_at"] if stat and stat["last_at"] else d.get("updated_at"))
+        enriched.append(d)
+    return ok(page(enriched, total, offset, limit))
 
 
 @router.get("/run-history/strategies/page")

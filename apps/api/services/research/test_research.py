@@ -261,3 +261,48 @@ def test_factor_analysis_hs300_pool(client, h):
         assert len(exec_fake.jobs[-1]["symbols"]) == 9
     finally:
         runs_service.market = saved_market
+
+
+def test_tuning_counts_baseline_in_finished_100_percent(client, h):
+    import time
+    saved_exec, saved_market = runs_service.execution, runs_service.market
+
+    class AutoSuccessExec:
+        def post(self, path, json_body=None, **kw):
+            rid = json_body["run_id"]
+            client.post(f"{P}/int/runs/{rid}/result", headers=INTERNAL, json={
+                "status": "succeeded",
+                "result": {"equity": [{"ts": "2024-01-02", "equity": 1000000}, {"ts": "2024-03-29", "equity": 1080000}], "trades": [], "log": []},
+                "metrics": _detail_metrics(),
+                "data_version": "SYNTH-v1", "data_source": "synthetic",
+            })
+            return {"accepted": True}
+
+    runs_service.execution = AutoSuccessExec()
+    runs_service.market = FakeMarket()
+    try:
+        sid = client.post(f"{P}/strategy", headers=h,
+                          json={"name": "调优计数测试", "market": "stock", "reference_market": "stock"}).json()["data"]["id"]
+        rev = client.get(f"{P}/strategy/{sid}", headers=h).json()["data"]["revision"]
+        client.patch(f"{P}/strategy/{sid}", headers=h, json={"code": STRATEGY_CODE, "revision": rev})
+        res = client.post(f"{P}/strategy/{sid}/parameter-tunings", headers=h,
+                          json={"objective": "sharpe", "param_space": {"window": [5, 10, 15, 20]}}).json()["data"]
+        tid = res["tuning_id"]
+        detail = None
+        for _ in range(30):
+            detail = client.get(f"{P}/strategy-parameter-tunings/{tid}", headers=h).json()["data"]
+            if detail["status"] == "succeeded":
+                break
+            time.sleep(0.15)
+        assert detail and detail["status"] == "succeeded"
+        # 4 candidates + 1 baseline = 5 total AND 5 finished (100%)
+        assert detail["total"] == 5 and detail["finished"] == 5
+        assert detail["candidates"][0]["run_id"] == detail["baseline_run_id"]
+        cand_id = detail["candidates"][1]["run_id"]
+        ap = client.post(f"{P}/strategy-parameter-tunings/{tid}/runs/{cand_id}/apply", headers=h)
+        assert ap.status_code == 200
+        detail2 = client.get(f"{P}/strategy-parameter-tunings/{tid}", headers=h).json()["data"]
+        applied_row = next(c for c in detail2["candidates"] if c["run_id"] == cand_id)
+        assert applied_row["applied_at"] is not None
+    finally:
+        runs_service.execution, runs_service.market = saved_exec, saved_market

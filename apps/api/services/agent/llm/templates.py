@@ -230,12 +230,19 @@ def get_instrument(symbol: str) -> Optional[dict]:
 
 
 def detect_instrument(text: str, remote: bool = True) -> Optional[dict]:
-    """Static match first; then 6-digit codes; then remote name search (bounded)."""
+    """Static match first (earliest occurrence in text); then 6-digit codes; then remote name search."""
     if not text:
         return None
+    best_pos: Optional[int] = None
+    best_inst: Optional[dict] = None
     for inst in INSTRUMENTS:
-        if inst["symbol"] in text or inst.get("name", "") in text:
-            return inst
+        positions = [text.find(k) for k in (inst["symbol"], inst.get("name", "")) if k and k in text]
+        if positions:
+            pos = min(positions)
+            if best_pos is None or pos < best_pos:
+                best_pos, best_inst = pos, inst
+    if best_inst is not None:
+        return best_inst
     codes = extract_code_tokens(text)
     if codes:
         return get_instrument(codes[0])

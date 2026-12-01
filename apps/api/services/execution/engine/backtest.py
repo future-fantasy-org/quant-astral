@@ -18,9 +18,15 @@ class Ctx:
 
     def __init__(self, engine: "BacktestEngine"):
         self._engine = engine
-        self.params: dict = engine.strategy_params
         self.state: dict = {}
-        self.cash: float = engine.cash
+
+    @property
+    def params(self) -> dict:
+        return self._engine.strategy_params
+
+    @property
+    def cash(self) -> float:
+        return self._engine.cash
 
     # --- info helpers -------------------------------------------------
     @property
@@ -81,6 +87,7 @@ class BacktestEngine:
         self.equity_curve: list[dict] = []
         self.current_ts: str = ""
         self.symbol_stats: dict[str, dict] = {}
+        self.ctx = Ctx(self)
 
     # --- data -----------------------------------------------------------
     def history(self, symbol: str, n: int) -> list[dict]:
@@ -246,7 +253,7 @@ class BacktestEngine:
         initialize = user_ns.get("initialize")
         handle_bar = user_ns.get("handle_bar")
         if initialize:
-            initialize(Ctx(self))
+            initialize(self.ctx)
         bench_map = {b["ts"]: b["c"] for b in self.benchmark_bars}
         bench_first = self.benchmark_bars[0]["c"] if self.benchmark_bars else None
         for d in dates:
@@ -266,7 +273,7 @@ class BacktestEngine:
             self._execute_orders(exec_bars)
             data = _BarData(self)
             if handle_bar:
-                handle_bar(Ctx(self), data)
+                handle_bar(self.ctx, data)
             equity = self._market_value()
             bench = bench_map.get(d, self.equity_curve[-1]["benchmark"] if self.equity_curve else bench_first or equity)
             self.equity_curve.append({

@@ -44,9 +44,9 @@ class FakeResearch:
             self.strategy_seq += 1
             return {"id": f"fcfake{self.strategy_seq}"}
         if method == "PATCH" and "/strategy/" in path:
-            return {"id": path.split("/")[-1], "revision": 2}
+            return {"revision": 2}
         if method == "PATCH" and "/factor/" in path:
-            return {"id": path.split("/")[-1], "revision": 2}
+            return {"revision": 2}
         if method == "GET" and "/strategy-runs/" in path:
             return {"id": path.split("/")[-1], "status": "succeeded",
                     "metrics": {"total_return": 0.12, "max_drawdown": -0.2, "trade_count": 30}}
@@ -270,6 +270,128 @@ def test_offline_fallback_when_resolver_fails(client, monkeypatch):
     assert "未能解析" in final["content"]  # annotated for the user
 
 
+def test_llm_multiturn_carries_conversation_history(client, monkeypatch):
+    tc, research, _ = client
+    import json as _json
+    import services.agent.llm.client as llmclient
+    from services.agent.llm import templates as tpl
+
+    captured_msgs: list[list[dict]] = []
+    turn2_step = {"n": 0}
+
+    def fake_chat(messages, **kwargs):
+        captured_msgs.append([dict(m) for m in messages])
+        last_user = messages[-1]["content"]
+        # Turn 1: user asks to analyze 601318.SH
+        if "请帮我分析 中国平安（601318.SH）" in last_user:
+            return _json.dumps({"action": "tool", "tool": "query_market", "args": {"symbol": "601318.SH"}}, ensure_ascii=False)
+        if '"tool": "query_market"' in last_user and not any("①创建该策略并回测" in m["content"] for m in messages):
+            return _json.dumps({
+                "action": "reply",
+                "text": "中国平安（601318.SH）短期温和上行。可回测思路：双均线策略 symbols=[601318.SH], fast=5, slow=20, lots=1000。下一步：①创建该策略并回测；②滚动beta分析。",
+            }, ensure_ascii=False)
+        # Turn 2: user only sends "①创建该策略并回测" — history MUST contain Turn 1's 601318.SH context
+        history_dump = "\n".join(m["content"] for m in messages[:-1])
+        assert "601318.SH" in history_dump, f"Turn 1 context missing from Turn 2 messages: {messages}"
+        assert '"action": "reply"' in history_dump, "Prior assistant turn must stay in JSON format"
+        turn2_step["n"] += 1
+        if turn2_step["n"] == 1:
+            return _json.dumps({
+                "action": "tool",
+                "tool": "create_strategy",
+                "args": {
+                    "draft": {
+                        "name": "中国平安双均线策略",
+                        "description": "5/20双均线",
+                        "market": "stock",
+                        "reference_market": "stock",
+                        "code": tpl.ma_strategy_code("601318.SH", "中国平安双均线策略"),
+                    }
+                },
+            }, ensure_ascii=False)
+        if turn2_step["n"] == 2:
+            return _json.dumps({"action": "tool", "tool": "run_backtest", "args": {"strategy_id": "stfake1"}}, ensure_ascii=False)
+        return _json.dumps({"action": "reply", "text": "已基于上文方案创建中国平安双均线策略并完成回测。"}, ensure_ascii=False)
+
+    monkeypatch.setattr(llmclient, "llm_available", lambda: True)
+    monkeypatch.setattr(llmclient, "chat", fake_chat)
+
+    r1 = tc.post(f"{PREFIX}/chat/runs", headers=AUTH, json={
+        "input": "请帮我分析 中国平安（601318.SH）（最新价 55.01） 近期的走势、波动特征与量化策略机会，并给出可回测思路。",
+        "approval_mode": "auto",
+    })
+    cid = r1.json()["data"]["conversation_id"]
+    m1 = _wait(lambda: (lambda m: m if m["status"] == "done" else None)(_last(_messages(tc, cid))))
+    assert m1 and "601318.SH" in m1["content"]
+
+    r2 = tc.post(f"{PREFIX}/chat/runs", headers=AUTH, json={
+        "conversation_id": cid,
+        "input": "①创建该策略并回测",
+        "approval_mode": "auto",
+    })
+    assert r2.json()["data"]["conversation_id"] == cid
+    m2 = _wait(lambda: (lambda m: m if m["id"] != m1["id"] and m["status"] == "done" else None)(_last(_messages(tc, cid))))
+    assert m2 and "中国平安双均线策略" in m2["content"]
+    patch = _strategy_patch_payload(research)
+    assert "601318.SH" in patch["code"]
+
+
+def test_offline_multiturn_inherits_symbol_and_resend_replaces(client):
+    tc, research, _ = client
+    r1 = tc.post(f"{PREFIX}/chat/runs", headers=AUTH, json={
+        "input": "查一下 601318.SH 行情",
+        "approval_mode": "auto",
+    })
+    cid = r1.json()["data"]["conversation_id"]
+    m1 = _wait(lambda: (lambda m: m if m["status"] == "done" else None)(_last(_messages(tc, cid))))
+    assert m1
+
+    r2 = tc.post(f"{PREFIX}/chat/runs", headers=AUTH, json={
+        "conversation_id": cid,
+        "input": "①创建该策略并回测",
+        "approval_mode": "auto",
+    })
+    m2 = _wait(lambda: (lambda m: m if m["id"] != m1["id"] and m["status"] == "done" else None)(_last(_messages(tc, cid))))
+    assert m2
+    assert "601318.SH" in _strategy_patch_payload(research)["code"]
+
+    # Resending the second user message replaces it cleanly without duplicating user rows
+    msgs_before = _messages(tc, cid)["messages"]
+    assert len(msgs_before) == 4
+    second_user_msg_id = msgs_before[2]["id"]
+    r3 = tc.post(f"{PREFIX}/chat/messages/{second_user_msg_id}/resend", headers=AUTH, json={
+        "input": "①创建该策略并回测",
+        "approval_mode": "auto",
+    })
+    assert r3.status_code == 202
+    _wait(lambda: (lambda d: d if not d["active_runs"] and d["messages"][-1]["status"] == "done" else None)(_messages(tc, cid)))
+    msgs_after = _messages(tc, cid)["messages"]
+    assert len(msgs_after) == 4
+    assert [m["role"] for m in msgs_after] == ["user", "assistant", "user", "assistant"]
+
+
+def test_edit_strategy_and_factor_with_code_preview_and_card(client):
+    tc, research, _ = client
+    r = tc.post(f"{PREFIX}/chat/runs", headers=AUTH, json={
+        "input": "请帮我修复策略「测试策略」（id=st_existing），在 601318.SH 上修复代码错误。",
+        "active_strategy_id": "st_existing",
+        "approval_mode": "ask",
+    })
+    assert r.status_code == 202
+    data = r.json()["data"]
+    cid = data["conversation_id"]
+    approval = _wait(lambda: next(
+        (p for p in (_last(_messages(tc, cid)) or {"parts": []})["parts"] if p["kind"] == "approval"), None))
+    assert approval and approval["data"]["action"] == "strategy_edit"
+    assert "STRATEGY_PARAMS" in (approval["data"].get("code_preview") or "")
+    tc.post(f"{PREFIX}/chat/runs/{data['run_id']}/strategy-create-approvals/{approval['data']['approval_id']}/resolve",
+            headers=AUTH, json={"decision": "approve"})
+    final = _wait(lambda: (lambda m: m if m["status"] == "done" else None)(_last(_messages(tc, cid))))
+    assert final and "已更新" in final["content"]
+    cards = [p["data"] for p in final["parts"] if p["kind"] == "card"]
+    assert any(c.get("strategy_id") == "st_existing" for c in cards)
+
+
 def _stream(tc, run_id):
     events, current = [], {}
     with tc.stream("GET", f"{PREFIX}/chat/runs/{run_id}/events", headers=AUTH) as resp:
@@ -334,3 +456,66 @@ def test_real_llm_strategy(client, monkeypatch):
         assert "STRATEGY_PARAMS" in patch["code"] and "handle_bar" in patch["code"]
     finally:
         llmclient.llm_available = orig
+
+
+def test_dynamic_models_admin_and_rbac(client, monkeypatch):
+    tc, _, _ = client
+    from qalib.config import INTERNAL_TOKEN
+    from services.agent import models_admin
+
+    admin_headers = {"X-Internal-Token": INTERNAL_TOKEN, "X-User-Id": "u-admin", "X-Username": "admin", "X-User-Role": "admin"}
+    user_headers = {"X-Internal-Token": INTERNAL_TOKEN, "X-User-Id": "u-user", "X-Username": "demo", "X-User-Role": "user"}
+
+    # Non-admin blocked from /chat/admin/models
+    assert tc.get(f"{PREFIX}/chat/admin/models", headers=user_headers).status_code == 403
+
+    # By default demo only sees public models (not restricted agnes-3.0-pro)
+    m_user = tc.get(f"{PREFIX}/chat/models", headers=user_headers).json()["data"]
+    assert any(m["id"] == "agnes-3.0-flash" for m in m_user)
+    assert not any(m["id"] == "agnes-3.0-pro" for m in m_user)
+
+    # Admin sees both public and restricted models
+    m_admin = tc.get(f"{PREFIX}/chat/models", headers=admin_headers).json()["data"]
+    assert any(m["id"] == "agnes-3.0-pro" for m in m_admin)
+
+    # Unauthorized user cannot run restricted model
+    r_deny = tc.post(f"{PREFIX}/chat/runs", headers=user_headers, json={"input": "hello", "model": "agnes-3.0-pro"})
+    assert r_deny.status_code == 403
+
+    # Admin creates a new restricted model with custom API key and checks masking
+    cr = tc.post(
+        f"{PREFIX}/chat/admin/models",
+        headers=admin_headers,
+        json={
+            "id": "custom-quant-1",
+            "name": "Custom Quant 1",
+            "base_url": "https://api.example.com/v1",
+            "api_key": "sk-secret-key-9999",
+            "cost_per_call": 20,
+            "access_level": "restricted",
+            "reasoning_efforts": ["medium", "high"],
+        },
+    )
+    assert cr.status_code == 200, cr.text
+    created = cr.json()["data"]
+    assert "api_key" not in created
+    assert created["has_custom_api_key"] is True
+    assert created["api_key_masked"].startswith("sk-") and created["api_key_masked"].endswith("9999")
+
+    # Grant demo access via IAM principal mock
+    monkeypatch.setattr(
+        models_admin.iam_rpc,
+        "get",
+        lambda path, **_kw: (
+            {"id": "u-admin", "role": "admin", "status": "active", "allowed_models": []}
+            if "u-admin" in path
+            else {"id": "u-user", "role": "user", "status": "active", "allowed_models": ["custom-quant-1"]}
+        ),
+    )
+    m_user2 = tc.get(f"{PREFIX}/chat/models", headers=user_headers).json()["data"]
+    assert any(m["id"] == "custom-quant-1" for m in m_user2)
+
+    # Clean up custom model (non-default can be deleted)
+    assert tc.delete(f"{PREFIX}/chat/admin/models/custom-quant-1", headers=admin_headers).status_code == 200
+    # Default model cannot be deleted
+    assert tc.delete(f"{PREFIX}/chat/admin/models/agnes-3.0-flash", headers=admin_headers).status_code == 400

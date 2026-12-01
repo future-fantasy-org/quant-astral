@@ -16,6 +16,7 @@ PORT_RESEARCH = int(os.getenv("QA_PORT_RESEARCH", "8102"))
 PORT_EXECUTION = int(os.getenv("QA_PORT_EXECUTION", "8103"))
 PORT_AGENT = int(os.getenv("QA_PORT_AGENT", "8104"))
 PORT_SIMULATION = int(os.getenv("QA_PORT_SIMULATION", "8105"))
+PORT_IAM = int(os.getenv("QA_PORT_IAM", "8106"))
 
 HOST = os.getenv("QA_HOST", "127.0.0.1")
 
@@ -36,11 +37,19 @@ LLM_MODEL = os.getenv("LLM_MODEL", os.getenv("AGNES_MODEL", "agnes-3.0-flash"))
 DATA_SOURCE = os.getenv("QA_DATA_SOURCE", "auto")
 AKSHARE_TIMEOUT = float(os.getenv("QA_AKSHARE_TIMEOUT", "15"))
 
+def _db_target(env_key: str, default_sqlite: str) -> str | Path:
+    raw = os.getenv(env_key, "").strip()
+    if raw.startswith("postgresql://") or raw.startswith("postgres://"):
+        return raw
+    return BASE_DIR / (raw or default_sqlite)
+
+
 # databases (each service owns its own)
-RESEARCH_DB = BASE_DIR / os.getenv("QA_RESEARCH_DB", "quant-astral.sqlite3")
-MARKET_DB = BASE_DIR / os.getenv("QA_MARKET_DB", "market.sqlite3")
-CHAT_DB = BASE_DIR / os.getenv("QA_CHAT_DB", "chat.sqlite3")
-SIM_DB = BASE_DIR / os.getenv("QA_SIM_DB", "sim.sqlite3")
+RESEARCH_DB = _db_target("QA_RESEARCH_DB", "quant-astral.sqlite3")
+MARKET_DB = _db_target("QA_MARKET_DB", "market.sqlite3")
+CHAT_DB = _db_target("QA_CHAT_DB", "chat.sqlite3")
+SIM_DB = _db_target("QA_SIM_DB", "sim.sqlite3")
+IAM_DB = _db_target("QA_IAM_DB", "iam.sqlite3")
 SKILL_WORKSPACES = BASE_DIR / ".skill_workspaces"
 
 # costs / limits

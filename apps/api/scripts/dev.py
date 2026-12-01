@@ -10,8 +10,8 @@ import time
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
-SERVICES = ["market", "research", "execution", "agent", "simulation", "gateway"]
-PORTS = {"market": 8101, "research": 8102, "execution": 8103, "agent": 8104, "simulation": 8105, "gateway": 8000}
+SERVICES = ["iam", "market", "research", "execution", "agent", "simulation", "gateway"]
+PORTS = {"iam": 8106, "market": 8101, "research": 8102, "execution": 8103, "agent": 8104, "simulation": 8105, "gateway": 8000}
 
 import httpx
 
@@ -25,6 +25,7 @@ def alive(port: int) -> bool:
 
 
 def main() -> None:
+    (BASE / ".logs").mkdir(parents=True, exist_ok=True)
     procs: list[tuple[str, subprocess.Popen]] = []
     for name in SERVICES:
         env = dict(os.environ)

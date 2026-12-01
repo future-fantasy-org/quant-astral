@@ -1,20 +1,62 @@
-.venv/
-node_modules/
-dist/
+# Secrets & Environment Variables
+.env
+.env.*
+!.env.example
+!**/.env.example
+deploy/.secrets.env
+*.pem
+*.key
+
+# Local Databases & Market Data Files
 *.sqlite3
-version2/api/.env
-version2/api/.skill_workspaces/
-version-fable-design/apps/api/.env
-version-fable-design/apps/api/.skill_workspaces/
-.DS_Store
-*.tsbuildinfo
+*.sqlite3-shm
+*.sqlite3-wal
+*.db
+*.db-shm
+*.db-wal
+*.sql
+!**/schema.sql
+!**/init-multi-db.sql.j2
+*.parquet
+*.day
+*.lc1
+*.lc5
+vipdoc/
+data/
+
+# Runtime Workspaces, Logs & Deployment Build Artifacts
+.logs/
+**/.logs/
+.skill_workspaces/
+**/.skill_workspaces/
+deploy/.build/
+deploy/.venv/
+.scratch/
+
+# Python Dependencies & Caches
+.venv/
+venv/
 __pycache__/
+*.py[cod]
 .pytest_cache/
 .coverage
-apps/api/.env
-apps/api/.skill_workspaces/
+
+# Frontend Dependencies & Build Outputs
 node_modules/
-apps/api/market.sqlite3
-apps/api/chat.sqlite3
-apps/api/sim.sqlite3
-apps/api/.logs/
+.pnpm-store/
+dist/
+*.tsbuildinfo
+
+# OS & Editor Metadata
+.DS_Store
+.idea/
+.vscode/
+
+# Local Historical Archives & Draft Prototypes (kept locally, excluded from Git)
+version1/
+version2/
+version3/
+version-fable-design/
+prototype/
+docs/prototype/
+research/
